@@ -37,7 +37,7 @@ fn run() -> Result<()> {
                 env::var_os("WAYLAND_DEBUG").is_none(),
                 "the Visor lock worker requires Wayland debug tracing to be unset"
             );
-            if let Some(claim) = session::Session::current()?.claim()? {
+            if let Some(claim) = session::Session::worker()?.claim()? {
                 let auth = auth::Policy::system()?;
                 lock::run(auth, claim)?;
             }
@@ -63,8 +63,20 @@ fn main() -> ExitCode {
 fn compositor_fixture() -> Result<()> {
     use anyhow::Context;
     let directory = env::var_os("VISOR_TEST_PAM_DIR").context("set VISOR_TEST_PAM_DIR")?;
+    if env::var_os("WAYLAND_SOCKET").is_none() {
+        let mut command = std::process::Command::new(env::current_exe()?);
+        command.args(["--exact", "--ignored", "compositor_fixture", "--nocapture"]);
+        let status = session::Session::current()?
+            .spawn_worker(&mut command)?
+            .wait()?;
+        ensure!(
+            status.success(),
+            "the private lock worker exited with {status}"
+        );
+        return Ok(());
+    }
     let policy = auth::Policy::fixture(std::path::Path::new(&directory))?;
-    let claim = session::Session::current()?
+    let claim = session::Session::worker()?
         .claim()?
         .context("claim the test session")?;
     lock::run(policy, claim)

@@ -72,7 +72,7 @@ impl Appearance {
             placement: config.placement,
             clock_format: config.clock_format,
             wallpaper: resolve_path(&config.wallpaper, config_dir, home),
-            font: (!font.is_empty()).then(|| font.to_owned()),
+            font: (!font.is_empty() && !font.contains('\0')).then(|| font.to_owned()),
             theme: theme.into(),
         }
     }
@@ -226,6 +226,17 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn malformed_font_falls_back_to_the_system_font() {
+        let directory = tempfile::tempdir().unwrap();
+        fs::write(
+            directory.path().join("config.toml"),
+            r#"font = "bad\u0000font""#,
+        )
+        .unwrap();
+        assert!(Appearance::load_from(directory.path(), None).font.is_none());
+    }
 
     #[test]
     fn installed_examples_match_builtin_defaults() {
