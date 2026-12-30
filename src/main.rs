@@ -9,7 +9,7 @@ mod wallpaper;
 
 use std::{env, process::ExitCode};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 
 const HELP: &str = "\
 Usage: visor [lock]
@@ -33,6 +33,10 @@ fn run() -> Result<()> {
             Ok(())
         }
         [arg] if arg == "--lock-worker" => {
+            ensure!(
+                env::var_os("WAYLAND_DEBUG").is_none(),
+                "the Visor lock worker requires Wayland debug tracing to be unset"
+            );
             if let Some(claim) = session::Session::current()?.claim()? {
                 let auth = auth::Policy::system()?;
                 lock::run(auth, claim)?;

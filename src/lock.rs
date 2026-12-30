@@ -24,9 +24,13 @@ use smithay_client_toolkit::{
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
 use wayland_client::{
-    Connection, Proxy, QueueHandle,
+    Connection, Proxy, QueueHandle, delegate_noop,
     globals::registry_queue_init,
     protocol::{wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface},
+};
+
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 
 use crate::{
@@ -43,11 +47,20 @@ const RETRY_DELAY: Duration = Duration::from_millis(800);
 struct Display {
     output: wl_output::WlOutput,
     lock: SessionLockSurface,
+    viewport: Option<WpViewport>,
     size: Option<(u32, u32)>,
     scale: i32,
     drawing: bool,
     dirty: bool,
     background: Option<Background>,
+}
+
+impl Drop for Display {
+    fn drop(&mut self) {
+        if let Some(viewport) = &self.viewport {
+            viewport.destroy();
+        }
+    }
 }
 
 struct Background {
@@ -57,6 +70,7 @@ struct Background {
 
 struct Locker {
     compositor: CompositorState,
+    viewporter: Option<WpViewporter>,
     outputs: OutputState,
     registry: RegistryState,
     seats: SeatState,
@@ -81,7 +95,7 @@ struct Locker {
 }
 
 pub fn run(auth: Policy, claim: Claim) -> Result<()> {
-    let connection = Connection::connect_to_env().context("connect to Wayland")?;
+    let connection = claim.connect()?;
     let (globals, queue) = registry_queue_init(&connection).context("read Wayland globals")?;
     let qh = queue.handle();
     let shm = Shm::bind(&globals, &qh).context("bind Wayland shared memory")?;
@@ -93,6 +107,7 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     let wallpaper_path = appearance.wallpaper.take();
     let mut locker = Locker {
         compositor: CompositorState::bind(&globals, &qh).context("bind the Wayland compositor")?,
+        viewporter: globals.bind(&qh, 1..=1, ()).ok(),
         outputs: OutputState::new(&globals, &qh),
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
@@ -214,7 +229,17 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
                                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                                             break;
                                         }
-                                        Err(error) => return Err(error),
+                                        Err(error)
+                                            if error.kind() == io::ErrorKind::Interrupted =>
+                                        {
+                                            continue;
+                                        }
+                                        Err(error) => {
+                                            eprintln!(
+                                                "visor: stop accepting lock confirmations. {error}"
+                                            );
+                                            return Ok(PostAction::Disable);
+                                        }
                                     }
                                 }
                                 Ok(PostAction::Continue)
@@ -252,6 +277,10 @@ impl Locker {
             return;
         }
         let surface = self.compositor.create_surface(qh);
+        let viewport = self
+            .viewporter
+            .as_ref()
+            .map(|viewporter| viewporter.get_viewport(&surface, qh, ()));
         let lock_surface = lock.create_lock_surface(surface, &output, qh);
         let scale = self
             .outputs
@@ -260,6 +289,7 @@ impl Locker {
         self.displays.push(Display {
             output,
             lock: lock_surface,
+            viewport,
             size: None,
             scale,
             drawing: false,
@@ -426,6 +456,48 @@ impl Locker {
     }
 }
 
+struct FrameSize {
+    pixels: (u32, u32),
+    scale: i32,
+    downsampled: bool,
+}
+
+impl FrameSize {
+    fn new((width, height): (u32, u32), scale: i32, has_viewport: bool) -> Result<Self> {
+        let area = u64::from(width) * u64::from(height);
+        ensure!(
+            width > 0 && height > 0 && width <= i32::MAX as u32 && height <= i32::MAX as u32,
+            "unsupported lock surface dimensions"
+        );
+        if area <= MAX_PIXELS {
+            let scale = if area * (scale as u64).pow(2) <= MAX_PIXELS {
+                scale
+            } else {
+                1
+            };
+            return Ok(Self {
+                pixels: (width * scale as u32, height * scale as u32),
+                scale,
+                downsampled: false,
+            });
+        }
+
+        ensure!(has_viewport, "large lock surfaces require wp_viewporter");
+        let mut divisor = 2;
+        loop {
+            let pixels = (width.div_ceil(divisor), height.div_ceil(divisor));
+            if u64::from(pixels.0) * u64::from(pixels.1) <= MAX_PIXELS {
+                return Ok(Self {
+                    pixels,
+                    scale: 1,
+                    downsampled: true,
+                });
+            }
+            divisor *= 2;
+        }
+    }
+}
+
 fn draw_display(
     pool: &mut SlotPool,
     panel: &mut Panel,
@@ -435,18 +507,8 @@ fn draw_display(
     wallpaper: Option<&Wallpaper>,
     qh: &QueueHandle<Locker>,
 ) -> Result<()> {
-    let area = u64::from(width) * u64::from(height);
-    ensure!(
-        width > 0 && height > 0 && area <= MAX_PIXELS,
-        "unsupported lock surface dimensions"
-    );
-    let scale = if area * (display.scale as u64).pow(2) <= MAX_PIXELS {
-        display.scale
-    } else {
-        1
-    };
-    let pixel_width = width * scale as u32;
-    let pixel_height = height * scale as u32;
+    let frame = FrameSize::new((width, height), display.scale, display.viewport.is_some())?;
+    let (pixel_width, pixel_height) = frame.pixels;
     let (buffer, canvas) = pool
         .create_buffer(
             pixel_width as i32,
@@ -483,9 +545,17 @@ fn draw_display(
         let pixel = u32::from_be_bytes([0, r, g, b]).to_ne_bytes();
         canvas.as_chunks_mut::<4>().0.fill(pixel);
     }
-    panel.draw(canvas, size, scale as u32, prompt);
+    panel.draw(canvas, size, frame.scale as u32, prompt);
     let surface = display.lock.wl_surface();
-    surface.set_buffer_scale(scale);
+    surface.set_buffer_scale(frame.scale);
+    if let Some(viewport) = &display.viewport {
+        let (width, height) = if frame.downsampled {
+            (width as i32, height as i32)
+        } else {
+            (-1, -1)
+        };
+        viewport.set_destination(width, height);
+    }
     buffer
         .attach_to(surface)
         .context("attach the Visor lock surface")?;
@@ -773,3 +843,23 @@ impl ShmHandler for Locker {
 
 delegate_dispatch2!(Locker);
 delegate_registry!(Locker);
+
+delegate_noop!(Locker: ignore WpViewporter);
+delegate_noop!(Locker: ignore WpViewport);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_8k_uses_a_bounded_viewport_buffer() {
+        let native = FrameSize::new((7680, 4320), 1, true).unwrap();
+        assert!(native.downsampled);
+        assert_eq!(native.pixels, (3840, 2160));
+        assert_eq!(native.scale, 1);
+        let scaled = FrameSize::new((3840, 2160), 2, true).unwrap();
+        assert!(!scaled.downsampled);
+        assert_eq!(scaled.pixels, (3840, 2160));
+        assert_eq!(scaled.scale, 1);
+    }
+}

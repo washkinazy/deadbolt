@@ -17,16 +17,22 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use rustix::process::getuid;
+use wayland_client::Connection;
 
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(7);
 pub const READY: u8 = b'L';
 
 pub struct Session {
     base: PathBuf,
+    display: DisplaySocket,
 }
 
 impl Session {
     pub fn current() -> Result<Self> {
+        ensure!(
+            env::var_os("WAYLAND_SOCKET").is_none(),
+            "Visor requires a named Wayland socket (WAYLAND_DISPLAY)"
+        );
         let runtime = PathBuf::from(
             env::var_os("XDG_RUNTIME_DIR")
                 .context("set XDG_RUNTIME_DIR to your session directory")?,
@@ -39,12 +45,17 @@ impl Session {
                 && metadata.mode() & 0o077 == 0,
             "Visor requires a private XDG_RUNTIME_DIR owned by the current user"
         );
-        let display = env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+        let name = env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+        let path = runtime.join(name);
+        let display = DisplaySocket {
+            identity: socket_identity(&path)?,
+            path,
+        };
         let mut hash = DefaultHasher::new();
-        // Hash the path so relative and absolute spellings of a Wayland display share a worker.
-        runtime.join(display).hash(&mut hash);
+        display.identity.hash(&mut hash);
         Ok(Self {
             base: runtime.join(format!("visor-{:016x}", hash.finish())),
+            display,
         })
     }
 
@@ -60,6 +71,7 @@ impl Session {
             Ok(()) => Ok(Some(Claim {
                 _lock: lock,
                 path: self.base.with_extension("sock"),
+                display: self.display.clone(),
             })),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error).context("claim the Visor instance"),
@@ -70,11 +82,12 @@ impl Session {
         let deadline = Instant::now() + CONFIRM_TIMEOUT;
         let path = self.base.with_extension("sock");
         if confirmed(&path, deadline)? {
-            return Ok(());
+            return self.display.verify();
         }
 
         let mut child = Command::new(env::current_exe()?)
             .arg("--lock-worker")
+            .env_remove("WAYLAND_DEBUG")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .process_group(0)
@@ -83,7 +96,7 @@ impl Session {
 
         while Instant::now() < deadline {
             if confirmed(&path, deadline)? {
-                return Ok(());
+                return self.display.verify();
             }
             if let Some(status) = child.try_wait()? {
                 ensure!(status.success(), "the Visor worker exited with {status}");
@@ -95,12 +108,47 @@ impl Session {
     }
 }
 
+#[derive(Clone)]
+struct DisplaySocket {
+    path: PathBuf,
+    identity: (u64, u64),
+}
+
+impl DisplaySocket {
+    fn verify(&self) -> Result<()> {
+        ensure!(
+            socket_identity(&self.path)? == self.identity,
+            "the Wayland display socket changed during the lock request"
+        );
+        Ok(())
+    }
+}
+
+fn socket_identity(path: &Path) -> Result<(u64, u64)> {
+    let metadata = path
+        .metadata()
+        .context("inspect the Wayland display socket")?;
+    ensure!(
+        metadata.file_type().is_socket(),
+        "the Wayland display path is not a socket"
+    );
+    Ok((metadata.dev(), metadata.ino()))
+}
+
 pub struct Claim {
     _lock: File,
     path: PathBuf,
+    display: DisplaySocket,
 }
 
 impl Claim {
+    pub fn connect(&self) -> Result<Connection> {
+        let stream = UnixStream::connect(&self.display.path)
+            .context("connect to the Wayland display socket")?;
+        self.display.verify()?;
+        Connection::from_socket(stream).context("connect to Wayland")
+    }
+
     pub fn confirmed(&self) -> Result<ReadySocket> {
         remove_socket(&self.path)?;
         let listener = UnixListener::bind(&self.path).context("publish Visor lock confirmation")?;
@@ -171,5 +219,29 @@ fn remove_socket(path: &Path) -> Result<()> {
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error).context("inspect the Visor socket"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_a_replacement_compositor_socket() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("wayland-test");
+        let original = UnixListener::bind(&path)?;
+        let display = DisplaySocket {
+            identity: socket_identity(&path)?,
+            path: path.clone(),
+        };
+        display.verify()?;
+
+        fs::rename(&path, directory.path().join("previous-wayland-test"))?;
+        let replacement = UnixListener::bind(&path)?;
+        assert!(display.verify().is_err());
+        assert_ne!(display.identity, socket_identity(&path)?);
+        drop((original, replacement));
+        Ok(())
     }
 }

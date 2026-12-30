@@ -22,7 +22,11 @@ just install
 `visor lock` returns success after Niri confirms the session is locked. The
 worker keeps running until successful PAM authentication and account
 validation. Repeated and concurrent lock requests can use the same worker.
-Visor does not initiate suspend.
+Visor connects to the named compositor socket from `WAYLAND_DISPLAY`.
+The worker disables client-side Wayland tracing while it handles keyboard
+input. Large outputs use a bounded buffer scaled to the lock surface through
+`wp_viewporter`. On compositors without that protocol, the maximum unscaled
+lock surface is 24 Mi pixels. Visor does not initiate suspend.
 
 Visor supplies one password to PAM. Prompts that require additional responses,
 such as password changes or a second manually entered token, are outside
