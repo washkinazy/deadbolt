@@ -43,6 +43,8 @@ struct ConfigFile {
     wallpaper: String,
     theme: String,
     font: String,
+    #[serde(flatten)]
+    inline_theme: ThemeFile,
 }
 
 impl Appearance {
@@ -64,7 +66,7 @@ impl Appearance {
         let config = read_toml::<ConfigFile>(&config_dir.join("config.toml")).unwrap_or_default();
         let theme = resolve_path(&config.theme, config_dir, home)
             .and_then(|path| read_toml::<ThemeFile>(&path))
-            .unwrap_or_default();
+            .unwrap_or(config.inline_theme);
         let font = config.font.trim();
         Self {
             placement: config.placement,
@@ -242,8 +244,9 @@ mod tests {
         .unwrap();
 
         let installed_config: ConfigFile = read_toml(&config_dir.join("config.toml")).unwrap();
-        let installed_theme = config_dir.join(&installed_config.theme);
-        assert!(read_toml::<ThemeFile>(&installed_theme).is_some());
+        assert!(installed_config.theme.is_empty());
+        let exported_nord = read_toml::<ThemeFile>(&config_dir.join("themes/nord.toml")).unwrap();
+        assert_eq!(Theme::from(exported_nord), Theme::default());
 
         let configured = Appearance::load_from(config_dir, None);
         let default = Appearance::default();
@@ -261,13 +264,16 @@ mod tests {
         let home = config_dir.join("home");
         fs::write(
             config_dir.join("config.toml"),
-            r#"
+            r##"
 placement = "bottom"
 clock_format = "12h"
 wallpaper = "~/Pictures/wallpaper.png"
 font = "Inter"
 theme = "accent.toml"
-"#,
+
+[colors]
+accent = "#ABCDEF"
+"##,
         )
         .unwrap();
         fs::write(
@@ -290,18 +296,19 @@ theme = "accent.toml"
     }
 
     #[test]
-    fn invalid_theme_preserves_other_settings() {
+    fn invalid_import_falls_back_to_inline_theme() {
         let directory = tempfile::tempdir().unwrap();
         let config_dir = directory.path();
         fs::write(
             config_dir.join("config.toml"),
-            "placement = \"top\"\ntheme = \"bad.toml\"",
+            "placement = \"top\"\ntheme = \"bad.toml\"\n[colors]\naccent = \"#ABCDEF\"",
         )
         .unwrap();
         fs::write(config_dir.join("bad.toml"), "[colors]\naccent = \"#é0123\"").unwrap();
 
         let configured = Appearance::load_from(config_dir, None);
         assert_eq!(configured.placement, Placement::Top);
-        assert_eq!(configured.theme, Theme::default());
+        assert_eq!(configured.theme.accent, [0xab, 0xcd, 0xef, 255]);
+        assert_eq!(configured.theme.background, Theme::default().background);
     }
 }

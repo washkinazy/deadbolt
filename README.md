@@ -41,7 +41,7 @@ keeps them. The next lock reads the config again.
 placement = "center"
 clock_format = "24h"
 wallpaper = ""
-theme = "themes/nord.toml"
+theme = ""
 font = ""
 ```
 
@@ -50,9 +50,11 @@ font = ""
 - `clock_format` accepts `"24h"` and `"12h"`. Both use local time.
 - `wallpaper` defaults to the theme's solid background. Set a PNG or JPEG
   path to fill each display with a center crop.
-- `theme` points to a TOML file. Copy the bundled Nord Dark theme to start
-  your own. Set `[colors]` values with six-digit hex colors and use
-  `[password].corner_radius` to adjust the password field radius.
+- The installed config lists every Nord Dark color under `[colors]`.
+  Use six-digit hex colors there and set `corner_radius` under `[password]`
+  to adjust the password field. Set `theme = "themes/nord.toml"` to import
+  the bundled theme, or point to your own TOML file. A valid import takes
+  precedence over the inline appearance settings for colors and radius.
 - `font` selects an installed font family. Leave it blank for the system
   sans-serif font.
 
