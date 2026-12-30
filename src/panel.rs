@@ -117,7 +117,7 @@ impl Panel {
 
         let footer = match prompt.status {
             Status::Enter if prompt.caps_lock => "Caps Lock is on",
-            Status::Enter => "Press Enter to unlock",
+            Status::Enter => "",
             Status::Checking => "Checking password…",
             Status::Denied => "Could not unlock. Try again.",
             Status::TooLong => "Password too long. Press Escape to reset.",
@@ -168,7 +168,9 @@ impl Panel {
                 transform,
             );
         }
-        labels.draw(&mut card, footer, TextLine::centered(193.0, 13.0, muted));
+        if !footer.is_empty() {
+            labels.draw(&mut card, footer, TextLine::centered(193.0, 13.0, muted));
+        }
 
         let row_bytes = layout.width as usize * 4;
         let stride = width as usize * 4;
