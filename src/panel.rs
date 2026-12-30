@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::config::{Appearance, ClockFormat, Placement};
@@ -44,7 +44,7 @@ impl Panel {
                 .find(|(family, _)| family.eq_ignore_ascii_case(name))
                 .map(|(family, _)| family.clone())
         });
-        let (time, date) = clock_labels(&Zoned::now(), appearance.clock_format);
+        let (time, date) = clock_labels(&ZonedDateTime::now(), appearance.clock_format);
         Self {
             appearance,
             family,
@@ -60,7 +60,7 @@ impl Panel {
     }
 
     pub fn refresh_clock(&mut self) -> bool {
-        let (time, date) = clock_labels(&Zoned::now(), self.appearance.clock_format);
+        let (time, date) = clock_labels(&ZonedDateTime::now(), self.appearance.clock_format);
         if time == self.time && date == self.date {
             return false;
         }
@@ -194,7 +194,7 @@ impl Panel {
     }
 }
 
-fn clock_labels(now: &Zoned, format: ClockFormat) -> (String, String) {
+fn clock_labels(now: &ZonedDateTime, format: ClockFormat) -> (String, String) {
     let time = match format {
         ClockFormat::Twelve => "%-I:%M %p",
         ClockFormat::TwentyFour => "%H:%M",
@@ -276,7 +276,6 @@ impl Labels<'_> {
         let size = (line.size * self.scale).max(1.0);
         let mut buffer = Buffer::new(self.fonts, Metrics::new(size, size * 1.15));
         buffer.set_text(
-            self.fonts,
             text,
             &Attrs::new().family(self.family).weight(line.weight),
             Shaping::Advanced,
@@ -373,7 +372,7 @@ mod tests {
 
     #[test]
     fn formats_time_and_date_from_the_same_instant() {
-        let now: Zoned = "2026-01-04T00:09:00+00:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-01-04T00:09:00+00:00[UTC]".parse().unwrap();
         assert_eq!(
             clock_labels(&now, ClockFormat::TwentyFour),
             ("00:09".into(), "Sunday, January 4".into())
