@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/washkinazy/visor/compare/v1.0.0...v1.0.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **deps:** update Visor text dependencies and CI components ([#12](https://github.com/washkinazy/visor/issues/12)) ([dd9d2e6](https://github.com/washkinazy/visor/commit/dd9d2e64b89df390d94c47eff94bc5d70db71892))
+
 ## [1.0.0](https://github.com/washkinazy/visor/compare/v0.1.2...v1.0.0) (2026-12-30)
 
 
