@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0](https://github.com/washkinazy/visor/compare/v0.1.2...v1.0.0) (2026-12-30)
+
+
+### Features
+
+* add a configurable Nord lock screen ([#8](https://github.com/washkinazy/visor/issues/8)) ([3bc0082](https://github.com/washkinazy/visor/commit/3bc00822efe743069c148867f5dc50831130778e))
+
+
+### Bug Fixes
+
+* harden lock confirmation and password input ([98ee7c4](https://github.com/washkinazy/visor/commit/98ee7c4dfaabef4c93782a01629ecd5333217d84))
+
 ## [0.1.2](https://github.com/washkinazy/visor/compare/v0.1.1...v0.1.2) (2026-12-30)
 
 
