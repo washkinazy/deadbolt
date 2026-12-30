@@ -1,0 +1,65 @@
+#![deny(unsafe_code)]
+
+mod auth;
+mod lock;
+mod panel;
+mod session;
+
+use std::{env, process::ExitCode};
+
+use anyhow::{Result, bail};
+
+const HELP: &str = "\
+Usage: visor [lock]
+       visor --help
+       visor --version
+
+Lock the current Wayland session and return after the compositor confirms it.
+Enter your account password on the lock screen to unlock.";
+
+fn run() -> Result<()> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    match args.as_slice() {
+        [] => session::Session::current()?.request(),
+        [arg] if arg == "lock" => session::Session::current()?.request(),
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("{HELP}");
+            Ok(())
+        }
+        [arg] if arg == "--version" || arg == "-V" => {
+            println!("visor {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        [arg] if arg == "--lock-worker" => {
+            if let Some(claim) = session::Session::current()?.claim()? {
+                let auth = auth::Policy::system()?;
+                lock::run(auth, claim)?;
+            }
+            Ok(())
+        }
+        _ => bail!("{HELP}"),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("visor: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "run only inside an isolated compositor with a private PAM fixture"]
+fn compositor_fixture() -> Result<()> {
+    use anyhow::Context;
+    let directory = env::var_os("VISOR_TEST_PAM_DIR").context("set VISOR_TEST_PAM_DIR")?;
+    let policy = auth::Policy::fixture(std::path::Path::new(&directory))?;
+    let claim = session::Session::current()?
+        .claim()?
+        .context("claim the test session")?;
+    lock::run(policy, claim)
+}

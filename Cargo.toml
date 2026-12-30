@@ -1,0 +1,20 @@
+[package]
+name = "visor"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "PAM-authenticated Wayland session locker"
+
+[dependencies]
+anyhow = "1"
+calloop = "0.14"
+calloop-wayland-source = { version = "0.4", features = ["log"] }
+cosmic-text = "0.15"
+libc = "0.2"
+rustix = { version = "1", features = ["process"] }
+smithay-client-toolkit = { version = "0.21", default-features = false, features = ["xkbcommon"] }
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+wayland-client = "0.31"
+
+[dev-dependencies]
+tempfile = "3"
