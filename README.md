@@ -3,7 +3,9 @@
 Visor is a local Wayland screen locker for Fedora and Niri. It creates a lock
 surface on every output and keeps the lock active as displays are added or
 removed. Enter your Unix account password to unlock. Backspace removes the
-last character, and Escape clears the field.
+last character, and Escape clears the field. The outlined field shows a caret on
+the output that has keyboard focus. Typing and Backspace follow the
+compositor's repeat settings.
 
 ## Local installation
 

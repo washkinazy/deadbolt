@@ -19,6 +19,7 @@ pub enum Status {
 
 pub struct Prompt {
     pub status: Status,
+    pub focused: bool,
     pub count: usize,
     pub caps_lock: bool,
 }
@@ -87,9 +88,12 @@ impl Panel {
         let field = [28.0, 138.0, CARD_WIDTH - 56.0, 44.0];
         let field_outline = if matches!(prompt.status, Status::Denied | Status::TooLong) {
             theme.error
-        } else {
+        } else if prompt.focused {
             theme.accent
+        } else {
+            theme.muted_text
         };
+        let border = if prompt.focused { 2.0 } else { 1.0 };
         rounded(
             &mut card,
             field,
@@ -100,12 +104,12 @@ impl Panel {
         rounded(
             &mut card,
             [
-                field[0] + 1.0,
-                field[1] + 1.0,
-                field[2] - 2.0,
-                field[3] - 2.0,
+                field[0] + border,
+                field[1] + border,
+                field[2] - 2.0 * border,
+                field[3] - 2.0 * border,
             ],
-            (theme.corner_radius - 1.0).max(0.0),
+            (theme.corner_radius - border).max(0.0),
             theme.password_background,
             transform,
         );
@@ -117,11 +121,6 @@ impl Panel {
             Status::Checking => "Checking password…",
             Status::Denied => "Could not unlock. Try again.",
             Status::TooLong => "Password too long. Press Escape to reset.",
-        };
-        let password = if prompt.count == 0 {
-            "Password".into()
-        } else {
-            "•".repeat(prompt.count.min(19))
         };
         let (text, muted) = (theme.text, theme.muted_text);
         let (time, date) = (&self.time, &self.date);
@@ -136,16 +135,39 @@ impl Panel {
         };
         labels.draw(&mut card, time, TextLine::centered(13.0, 58.0, text));
         labels.draw(&mut card, date, TextLine::centered(91.0, 17.0, muted));
-        labels.draw(
+        let field_text = match (prompt.focused, prompt.count) {
+            (false, _) => "Password".to_owned(),
+            (true, count) => "•".repeat(count.min(19)),
+        };
+        let end = labels.draw(
             &mut card,
-            &password,
+            &field_text,
             TextLine {
                 x: Some(62.0),
                 y: 150.0,
                 size: 16.0,
-                color: if prompt.count == 0 { muted } else { text },
+                color: text,
+                weight: if prompt.focused {
+                    Weight::SEMIBOLD
+                } else {
+                    Weight::NORMAL
+                },
             },
         );
+        if prompt.focused && prompt.status != Status::Checking {
+            let caret_x = if prompt.count == 0 {
+                62.0
+            } else {
+                (end + 3.0).min(CARD_WIDTH - 40.0)
+            };
+            rounded(
+                &mut card,
+                [caret_x, 151.0, 2.0, 18.0],
+                1.0,
+                field_outline,
+                transform,
+            );
+        }
         labels.draw(&mut card, footer, TextLine::centered(193.0, 13.0, muted));
 
         let row_bytes = layout.width as usize * 4;
@@ -225,6 +247,7 @@ struct TextLine {
     y: f32,
     size: f32,
     color: [u8; 4],
+    weight: Weight,
 }
 
 impl TextLine {
@@ -234,6 +257,7 @@ impl TextLine {
             y,
             size,
             color,
+            weight: Weight::SEMIBOLD,
         }
     }
 }
@@ -246,24 +270,22 @@ struct Labels<'a> {
 }
 
 impl Labels<'_> {
-    fn draw(&mut self, card: &mut Pixmap, text: &str, line: TextLine) {
+    fn draw(&mut self, card: &mut Pixmap, text: &str, line: TextLine) -> f32 {
         let size = (line.size * self.scale).max(1.0);
         let mut buffer = Buffer::new(self.fonts, Metrics::new(size, size * 1.15));
         buffer.set_text(
             self.fonts,
             text,
-            &Attrs::new().family(self.family).weight(Weight::SEMIBOLD),
+            &Attrs::new().family(self.family).weight(line.weight),
             Shaping::Advanced,
             None,
         );
         buffer.shape_until_scroll(self.fonts, false);
         let width = card.width() as i32;
         let height = card.height() as i32;
+        let text_width = buffer.layout_runs().next().map_or(0.0, |run| run.line_w);
         let origin_x = line.x.map_or_else(
-            || {
-                let text_width = buffer.layout_runs().next().map_or(0.0, |run| run.line_w);
-                ((width as f32 - text_width) / 2.0).round()
-            },
+            || ((width as f32 - text_width) / 2.0).round(),
             |x| x * self.scale,
         ) as i32;
         let origin_y = (line.y * self.scale).round() as i32;
@@ -290,6 +312,7 @@ impl Labels<'_> {
                 }
             },
         );
+        (origin_x as f32 + text_width) / self.scale
     }
 }
 

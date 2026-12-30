@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
+use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, channel, generic::Generic};
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -60,6 +60,7 @@ struct Locker {
     outputs: OutputState,
     registry: RegistryState,
     seats: SeatState,
+    loop_handle: LoopHandle<'static, Locker>,
     shm: Shm,
     pool: SlotPool,
     session_lock: Option<SessionLock>,
@@ -85,6 +86,9 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     let qh = queue.handle();
     let shm = Shm::bind(&globals, &qh).context("bind Wayland shared memory")?;
     let (auth_results, replies) = channel::channel();
+    let mut event_loop: EventLoop<Locker> =
+        EventLoop::try_new().context("start the locker event loop")?;
+    let handle = event_loop.handle();
     let mut appearance = Appearance::load();
     let wallpaper_path = appearance.wallpaper.take();
     let mut locker = Locker {
@@ -92,6 +96,7 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
         outputs: OutputState::new(&globals, &qh),
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
+        loop_handle: handle.clone(),
         pool: SlotPool::new(4096, &shm).context("allocate lock surface buffers")?,
         shm,
         session_lock: None,
@@ -110,9 +115,6 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
         panel: Panel::new(appearance),
         wallpaper: None,
     };
-    let mut event_loop: EventLoop<Locker> =
-        EventLoop::try_new().context("start the locker event loop")?;
-    let handle = event_loop.handle();
     WaylandSource::new(connection.clone(), queue)
         .insert(handle.clone())
         .map_err(|error| anyhow!("listen for Wayland events. {error}"))?;
@@ -292,6 +294,7 @@ impl Locker {
                 (width, height),
                 Prompt {
                     status: self.status,
+                    focused: on_focus,
                     count: if on_focus {
                         self.password.len_chars()
                     } else {
@@ -358,6 +361,52 @@ impl Locker {
             self.status = Status::Enter;
         }
         self.redraw();
+    }
+
+    fn key_input(&mut self, keyboard: &wl_keyboard::WlKeyboard, event: KeyEvent, repeated: bool) {
+        if self.confirmed
+            && !self.finished
+            && !self.authenticated
+            && self.status != Status::Checking
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|(focused, _)| focused == keyboard)
+        {
+            match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => {
+                    if !repeated {
+                        self.attempt_auth();
+                    }
+                }
+                Keysym::Escape => {
+                    self.password.clear();
+                    self.status = Status::Enter;
+                }
+                Keysym::BackSpace => {
+                    self.password.pop();
+                    self.status = Status::Enter;
+                }
+                _ => {
+                    if self.status != Status::TooLong
+                        && let Some(text) = event.utf8.as_deref()
+                        && !text.is_empty()
+                        && !text.chars().any(char::is_control)
+                    {
+                        self.status = if self.password.push(text) {
+                            Status::Enter
+                        } else {
+                            self.password.clear();
+                            Status::TooLong
+                        };
+                    }
+                }
+            }
+            self.redraw();
+        }
+        if let Some(text) = event.utf8 {
+            wipe_text(text);
+        }
     }
 
     fn drop_keyboard(&mut self, seat: &wl_seat::WlSeat) {
@@ -580,7 +629,13 @@ impl SeatHandler for Locker {
         cap: Capability,
     ) {
         if cap == Capability::Keyboard && !self.keyboards.iter().any(|(known, _)| *known == seat) {
-            match self.seats.get_keyboard(qh, &seat, None) {
+            match self.seats.get_keyboard_with_repeat(
+                qh,
+                &seat,
+                None,
+                self.loop_handle.clone(),
+                Box::new(|locker, keyboard, event| locker.key_input(keyboard, event, true)),
+            ) {
                 Ok(keyboard) => self.keyboards.push((seat, keyboard)),
                 Err(error) => eprintln!("visor: connect a lock keyboard. {error}"),
             }
@@ -655,60 +710,18 @@ impl KeyboardHandler for Locker {
         _: u32,
         event: KeyEvent,
     ) {
-        if self.confirmed
-            && !self.finished
-            && !self.authenticated
-            && self.status != Status::Checking
-            && self
-                .focus
-                .as_ref()
-                .is_some_and(|(focused, _)| focused == keyboard)
-        {
-            match event.keysym {
-                Keysym::Return | Keysym::KP_Enter => self.attempt_auth(),
-                Keysym::Escape => {
-                    self.password.clear();
-                    self.status = Status::Enter;
-                }
-                Keysym::BackSpace => {
-                    self.password.pop();
-                    self.status = Status::Enter;
-                }
-                _ => {
-                    if self.status != Status::TooLong
-                        && let Some(text) = event.utf8.as_deref()
-                        && !text.is_empty()
-                        && !text.chars().any(char::is_control)
-                    {
-                        self.status = if self.password.push(text) {
-                            Status::Enter
-                        } else {
-                            self.password.clear();
-                            Status::TooLong
-                        };
-                    }
-                }
-            }
-            self.redraw();
-        }
-        if let Some(text) = event.utf8 {
-            wipe_text(text);
-        }
+        self.key_input(keyboard, event, false);
     }
 
     fn repeat_key(
         &mut self,
-        connection: &Connection,
-        qh: &QueueHandle<Self>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
         keyboard: &wl_keyboard::WlKeyboard,
-        serial: u32,
+        _: u32,
         event: KeyEvent,
     ) {
-        if event.keysym == Keysym::BackSpace {
-            self.press_key(connection, qh, keyboard, serial, event);
-        } else if let Some(text) = event.utf8 {
-            wipe_text(text);
-        }
+        self.key_input(keyboard, event, true);
     }
 
     fn release_key(
