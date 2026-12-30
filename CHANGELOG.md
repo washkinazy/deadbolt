@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/washkinazy/visor/compare/v0.1.2...v0.2.0) (2026-12-30)
+
+
+### Features
+
+* add a configurable Nord lock screen ([#8](https://github.com/washkinazy/visor/issues/8)) ([3bc0082](https://github.com/washkinazy/visor/commit/3bc00822efe743069c148867f5dc50831130778e))
+
 ## [0.1.2](https://github.com/washkinazy/visor/compare/v0.1.1...v0.1.2) (2026-12-30)
 
 
