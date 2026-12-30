@@ -1,0 +1,11 @@
+[colors]
+background = "#2E3440"
+card = "#3B4252"
+text = "#ECEFF4"
+muted_text = "#D8DEE9"
+accent = "#88C0D0"
+password_background = "#2E3440"
+error = "#BF616A"
+
+[password]
+corner_radius = 10

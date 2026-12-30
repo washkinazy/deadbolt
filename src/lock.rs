@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
+use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, channel, generic::Generic};
 use calloop_wayland_source::WaylandSource;
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, FrameCallbackData},
@@ -31,8 +31,10 @@ use wayland_client::{
 
 use crate::{
     auth::{Password, Policy, wipe_text},
-    panel::{Panel, Status},
+    config::Appearance,
+    panel::{Panel, Prompt, Status, clock_delay},
     session::{Claim, READY},
+    wallpaper::Wallpaper,
 };
 
 const MAX_PIXELS: u64 = 24 * 1024 * 1024;
@@ -45,6 +47,12 @@ struct Display {
     scale: i32,
     drawing: bool,
     dirty: bool,
+    background: Option<Background>,
+}
+
+struct Background {
+    size: (u32, u32),
+    pixels: Option<Vec<u8>>,
 }
 
 struct Locker {
@@ -52,6 +60,7 @@ struct Locker {
     outputs: OutputState,
     registry: RegistryState,
     seats: SeatState,
+    loop_handle: LoopHandle<'static, Locker>,
     shm: Shm,
     pool: SlotPool,
     session_lock: Option<SessionLock>,
@@ -68,6 +77,7 @@ struct Locker {
     auth: Policy,
     auth_results: channel::Sender<bool>,
     panel: Panel,
+    wallpaper: Option<Wallpaper>,
 }
 
 pub fn run(auth: Policy, claim: Claim) -> Result<()> {
@@ -76,11 +86,17 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     let qh = queue.handle();
     let shm = Shm::bind(&globals, &qh).context("bind Wayland shared memory")?;
     let (auth_results, replies) = channel::channel();
+    let mut event_loop: EventLoop<Locker> =
+        EventLoop::try_new().context("start the locker event loop")?;
+    let handle = event_loop.handle();
+    let mut appearance = Appearance::load();
+    let wallpaper_path = appearance.wallpaper.take();
     let mut locker = Locker {
         compositor: CompositorState::bind(&globals, &qh).context("bind the Wayland compositor")?,
         outputs: OutputState::new(&globals, &qh),
         registry: RegistryState::new(&globals),
         seats: SeatState::new(&globals, &qh),
+        loop_handle: handle.clone(),
         pool: SlotPool::new(4096, &shm).context("allocate lock surface buffers")?,
         shm,
         session_lock: None,
@@ -96,11 +112,9 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
         authenticated: false,
         auth,
         auth_results,
-        panel: Panel::new(),
+        panel: Panel::new(appearance),
+        wallpaper: None,
     };
-    let mut event_loop: EventLoop<Locker> =
-        EventLoop::try_new().context("start the locker event loop")?;
-    let handle = event_loop.handle();
     WaylandSource::new(connection.clone(), queue)
         .insert(handle.clone())
         .map_err(|error| anyhow!("listen for Wayland events. {error}"))?;
@@ -119,6 +133,33 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     );
     for output in locker.outputs.outputs().collect::<Vec<_>>() {
         locker.add_output(output, &qh);
+    }
+
+    if let Some(path) = wallpaper_path {
+        let (sender, receiver) = channel::channel();
+        let listener = handle.insert_source(receiver, |event, _, locker| {
+            if let channel::Event::Msg(wallpaper) = event {
+                locker.wallpaper = Some(wallpaper);
+                locker.redraw();
+            }
+        });
+        match listener {
+            Ok(_) => {
+                if let Err(error) =
+                    thread::Builder::new()
+                        .name("visor-wallpaper".into())
+                        .spawn(move || match Wallpaper::load(&path) {
+                            Ok(wallpaper) => {
+                                let _ = sender.send(wallpaper);
+                            }
+                            Err(error) => eprintln!("visor: load wallpaper. {error:#}"),
+                        })
+                {
+                    eprintln!("visor: start the wallpaper worker. {error}");
+                }
+            }
+            Err(error) => eprintln!("visor: listen for wallpaper. {error}"),
+        }
     }
 
     let mut ready = None;
@@ -189,9 +230,15 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
             }
         }
 
+        // Set the timeout before sampling local time so a minute boundary between
+        // the two operations cannot delay the clock refresh for another minute.
+        let delay = clock_delay();
+        if locker.panel.refresh_clock() {
+            locker.redraw();
+        }
         locker.draw(&qh);
         event_loop
-            .dispatch(None, &mut locker)
+            .dispatch(Some(delay), &mut locker)
             .context("dispatch lock events")?;
     }
 }
@@ -217,6 +264,7 @@ impl Locker {
             scale,
             drawing: false,
             dirty: true,
+            background: None,
         });
     }
 
@@ -244,13 +292,17 @@ impl Locker {
                 &mut self.panel,
                 display,
                 (width, height),
-                self.status,
-                if on_focus {
-                    self.password.len_chars()
-                } else {
-                    0
+                Prompt {
+                    status: self.status,
+                    focused: on_focus,
+                    count: if on_focus {
+                        self.password.len_chars()
+                    } else {
+                        0
+                    },
+                    caps_lock: on_focus && self.caps_lock,
                 },
-                on_focus && self.caps_lock,
+                self.wallpaper.as_ref(),
                 qh,
             );
             if let Err(error) = result {
@@ -311,6 +363,52 @@ impl Locker {
         self.redraw();
     }
 
+    fn key_input(&mut self, keyboard: &wl_keyboard::WlKeyboard, event: KeyEvent, repeated: bool) {
+        if self.confirmed
+            && !self.finished
+            && !self.authenticated
+            && self.status != Status::Checking
+            && self
+                .focus
+                .as_ref()
+                .is_some_and(|(focused, _)| focused == keyboard)
+        {
+            match event.keysym {
+                Keysym::Return | Keysym::KP_Enter => {
+                    if !repeated {
+                        self.attempt_auth();
+                    }
+                }
+                Keysym::Escape => {
+                    self.password.clear();
+                    self.status = Status::Enter;
+                }
+                Keysym::BackSpace => {
+                    self.password.pop();
+                    self.status = Status::Enter;
+                }
+                _ => {
+                    if self.status != Status::TooLong
+                        && let Some(text) = event.utf8.as_deref()
+                        && !text.is_empty()
+                        && !text.chars().any(char::is_control)
+                    {
+                        self.status = if self.password.push(text) {
+                            Status::Enter
+                        } else {
+                            self.password.clear();
+                            Status::TooLong
+                        };
+                    }
+                }
+            }
+            self.redraw();
+        }
+        if let Some(text) = event.utf8 {
+            wipe_text(text);
+        }
+    }
+
     fn drop_keyboard(&mut self, seat: &wl_seat::WlSeat) {
         if let Some(index) = self.keyboards.iter().position(|(known, _)| known == seat) {
             let (_, keyboard) = self.keyboards.swap_remove(index);
@@ -328,15 +426,13 @@ impl Locker {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_display(
     pool: &mut SlotPool,
     panel: &mut Panel,
     display: &mut Display,
     (width, height): (u32, u32),
-    status: Status,
-    count: usize,
-    caps_lock: bool,
+    prompt: Prompt,
+    wallpaper: Option<&Wallpaper>,
     qh: &QueueHandle<Locker>,
 ) -> Result<()> {
     let area = u64::from(width) * u64::from(height);
@@ -359,14 +455,35 @@ fn draw_display(
             wl_shm::Format::Xrgb8888,
         )
         .context("allocate a Visor surface buffer")?;
-    panel.draw(
-        canvas,
-        (pixel_width, pixel_height),
-        scale as u32,
-        status,
-        count,
-        caps_lock,
-    );
+    // The shared-memory slot can include alignment padding beyond the frame.
+    let canvas = &mut canvas[..pixel_width as usize * pixel_height as usize * 4];
+    let size = (pixel_width, pixel_height);
+    let color = panel.background();
+    if let Some(wallpaper) = wallpaper
+        && display
+            .background
+            .as_ref()
+            .is_none_or(|background| background.size != size)
+    {
+        display.background = None;
+        let pixels = wallpaper
+            .render(pixel_width, pixel_height, color)
+            .map_err(|error| eprintln!("visor: render wallpaper. {error:#}"))
+            .ok();
+        display.background = Some(Background { size, pixels });
+    }
+    if let Some(pixels) = display
+        .background
+        .as_ref()
+        .and_then(|background| background.pixels.as_ref())
+    {
+        canvas.copy_from_slice(pixels);
+    } else {
+        let [r, g, b, _] = color;
+        let pixel = u32::from_be_bytes([0, r, g, b]).to_ne_bytes();
+        canvas.as_chunks_mut::<4>().0.fill(pixel);
+    }
+    panel.draw(canvas, size, scale as u32, prompt);
     let surface = display.lock.wl_surface();
     surface.set_buffer_scale(scale);
     buffer
@@ -512,7 +629,13 @@ impl SeatHandler for Locker {
         cap: Capability,
     ) {
         if cap == Capability::Keyboard && !self.keyboards.iter().any(|(known, _)| *known == seat) {
-            match self.seats.get_keyboard(qh, &seat, None) {
+            match self.seats.get_keyboard_with_repeat(
+                qh,
+                &seat,
+                None,
+                self.loop_handle.clone(),
+                Box::new(|locker, keyboard, event| locker.key_input(keyboard, event, true)),
+            ) {
                 Ok(keyboard) => self.keyboards.push((seat, keyboard)),
                 Err(error) => eprintln!("visor: connect a lock keyboard. {error}"),
             }
@@ -587,60 +710,18 @@ impl KeyboardHandler for Locker {
         _: u32,
         event: KeyEvent,
     ) {
-        if self.confirmed
-            && !self.finished
-            && !self.authenticated
-            && self.status != Status::Checking
-            && self
-                .focus
-                .as_ref()
-                .is_some_and(|(focused, _)| focused == keyboard)
-        {
-            match event.keysym {
-                Keysym::Return | Keysym::KP_Enter => self.attempt_auth(),
-                Keysym::Escape => {
-                    self.password.clear();
-                    self.status = Status::Enter;
-                }
-                Keysym::BackSpace => {
-                    self.password.pop();
-                    self.status = Status::Enter;
-                }
-                _ => {
-                    if self.status != Status::TooLong
-                        && let Some(text) = event.utf8.as_deref()
-                        && !text.is_empty()
-                        && !text.chars().any(char::is_control)
-                    {
-                        self.status = if self.password.push(text) {
-                            Status::Enter
-                        } else {
-                            self.password.clear();
-                            Status::TooLong
-                        };
-                    }
-                }
-            }
-            self.redraw();
-        }
-        if let Some(text) = event.utf8 {
-            wipe_text(text);
-        }
+        self.key_input(keyboard, event, false);
     }
 
     fn repeat_key(
         &mut self,
-        connection: &Connection,
-        qh: &QueueHandle<Self>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
         keyboard: &wl_keyboard::WlKeyboard,
-        serial: u32,
+        _: u32,
         event: KeyEvent,
     ) {
-        if event.keysym == Keysym::BackSpace {
-            self.press_key(connection, qh, keyboard, serial, event);
-        } else if let Some(text) = event.utf8 {
-            wipe_text(text);
-        }
+        self.key_input(keyboard, event, true);
     }
 
     fn release_key(

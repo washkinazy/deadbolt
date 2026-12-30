@@ -3,7 +3,9 @@
 Visor is a local Wayland screen locker for Fedora and Niri. It creates a lock
 surface on every output and keeps the lock active as displays are added or
 removed. Enter your Unix account password to unlock. Backspace removes the
-last character, and Escape clears the field.
+last character, and Escape clears the field. The outlined field shows a caret on
+the output that has keyboard focus. Typing and Backspace follow the
+compositor's repeat settings.
 
 ## Local installation
 
@@ -28,3 +30,35 @@ the prototype's input flow. Visor relies on the compositor for fail-closed
 behavior if the worker exits unexpectedly.
 
 Run `just uninstall` after unlocking to remove the local binary.
+
+## Appearance
+
+`just install` creates `~/.config/visor/config.toml` and
+`~/.config/visor/themes/nord.toml` if they are missing. If
+`XDG_CONFIG_HOME` is an absolute path, Visor uses that directory in place
+of `~/.config`. Reinstalling preserves your settings, and `just uninstall`
+keeps them. The next lock reads the config again.
+
+```toml
+placement = "center"
+clock_format = "24h"
+wallpaper = ""
+theme = ""
+font = ""
+```
+
+- `placement` moves the clock, date, and password field together. Use
+  `"top"`, `"center"`, or `"bottom"`.
+- `clock_format` accepts `"24h"` and `"12h"`. Both use local time.
+- `wallpaper` defaults to the theme's solid background. Set a PNG or JPEG
+  path to fill each display with a center crop.
+- The installed config lists every Nord Dark color under `[colors]`.
+  Use six-digit hex colors there and set `corner_radius` under `[password]`
+  to adjust the password field. Set `theme = "themes/nord.toml"` to import
+  the bundled theme, or point to your own TOML file. A valid import takes
+  precedence over the inline appearance settings for colors and radius.
+- `font` selects an installed font family. Leave it blank for the system
+  sans-serif font.
+
+Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
+`config.toml`. A missing or unreadable wallpaper leaves the solid background.

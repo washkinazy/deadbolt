@@ -1,9 +1,11 @@
 #![deny(unsafe_code)]
 
 mod auth;
+mod config;
 mod lock;
 mod panel;
 mod session;
+mod wallpaper;
 
 use std::{env, process::ExitCode};
 
