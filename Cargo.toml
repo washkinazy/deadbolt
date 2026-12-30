@@ -19,6 +19,7 @@ smithay-client-toolkit = { version = "0.21", default-features = false, features 
 tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
 toml = "1"
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
 
 [dev-dependencies]
 tempfile = "3"
