@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/washkinazy/visor/compare/v1.0.1...v1.1.0) (2026-12-31)
+
+
+### Features
+
+* move the lock screen to GTK 4 ([#14](https://github.com/washkinazy/visor/issues/14)) ([a6f923e](https://github.com/washkinazy/visor/commit/a6f923eca157662e662320284bf487a71c073217))
+
 ## [1.0.1](https://github.com/washkinazy/visor/compare/v1.0.0...v1.0.1) (2026-12-30)
 
 
