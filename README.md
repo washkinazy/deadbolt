@@ -57,11 +57,12 @@ font = ""
 - `clock_format` accepts `"24h"` and `"12h"`. Both use local time.
 - `wallpaper` defaults to the theme's solid background. Set a PNG or JPEG
   path to fill each display with a center crop.
-- The installed config lists every Nord Dark color under `[colors]`.
-  Use six-digit hex colors there and set `corner_radius` under `[password]`
-  to adjust the password field. Set `theme = "themes/nord.toml"` to import
-  the bundled theme, or point to your own TOML file. A valid import takes
-  precedence over the inline appearance settings for colors and radius.
+- Visor follows the system GTK theme when `theme` is empty and the inline
+  `[colors]` and `[password]` tables are absent. The example config shows
+  how to enable inline Nord Dark colors and adjust the password field’s
+  `corner_radius`. Set `theme = "themes/nord.toml"` to import the bundled
+  theme, or point to your own TOML file. A valid import takes precedence over
+  inline colors and radius.
 - `font` selects an installed font family. Leave it blank for the system
   GTK font family.
 

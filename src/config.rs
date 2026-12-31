@@ -32,7 +32,7 @@ pub(crate) struct Appearance {
     pub(crate) clock_format: ClockFormat,
     pub(crate) wallpaper: Option<PathBuf>,
     pub(crate) font: Option<String>,
-    pub(crate) theme: Theme,
+    pub(crate) theme: Option<Theme>,
 }
 
 #[derive(Default, Deserialize)]
@@ -44,7 +44,25 @@ struct ConfigFile {
     theme: String,
     font: String,
     #[serde(flatten)]
-    inline_theme: ThemeFile,
+    inline_theme: InlineTheme,
+}
+
+#[derive(Default, Deserialize)]
+struct InlineTheme {
+    colors: Option<Colors>,
+    password: Option<Password>,
+}
+
+impl InlineTheme {
+    fn into_theme(self) -> Option<ThemeFile> {
+        if self.colors.is_none() && self.password.is_none() {
+            return None;
+        }
+        Some(ThemeFile {
+            colors: self.colors.unwrap_or_default(),
+            password: self.password.unwrap_or_default(),
+        })
+    }
 }
 
 impl Appearance {
@@ -66,14 +84,15 @@ impl Appearance {
         let config = read_toml::<ConfigFile>(&config_dir.join("config.toml")).unwrap_or_default();
         let theme = resolve_path(&config.theme, config_dir, home)
             .and_then(|path| read_toml::<ThemeFile>(&path))
-            .unwrap_or(config.inline_theme);
+            .or_else(|| config.inline_theme.into_theme())
+            .map(Theme::from);
         let font = config.font.trim();
         Self {
             placement: config.placement,
             clock_format: config.clock_format,
             wallpaper: resolve_path(&config.wallpaper, config_dir, home),
             font: (!font.is_empty() && !font.contains('\0')).then(|| font.to_owned()),
-            theme: theme.into(),
+            theme,
         }
     }
 }
@@ -239,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn installed_examples_match_builtin_defaults() {
+    fn example_uses_system_gtk_and_bundled_nord_is_available() {
         let directory = tempfile::tempdir().unwrap();
         let config_dir = directory.path();
         fs::write(
@@ -265,7 +284,12 @@ mod tests {
         assert_eq!(configured.clock_format, default.clock_format);
         assert_eq!(configured.wallpaper, None);
         assert_eq!(configured.font, None);
-        assert_eq!(configured.theme, default.theme);
+        assert!(configured.theme.is_none());
+        fs::write(config_dir.join("config.toml"), "theme = 'themes/nord.toml'").unwrap();
+        assert_eq!(
+            Appearance::load_from(config_dir, None).theme,
+            Some(Theme::default())
+        );
     }
 
     #[test]
@@ -301,9 +325,10 @@ accent = "#ABCDEF"
             Some(home.join("Pictures/wallpaper.png"))
         );
         assert_eq!(configured.font.as_deref(), Some("Inter"));
-        assert_eq!(configured.theme.accent, [0x12, 0x34, 0x56, 255]);
-        assert_eq!(configured.theme.corner_radius, 6.0);
-        assert_eq!(configured.theme.background, Theme::default().background);
+        let theme = configured.theme.expect("imported theme");
+        assert_eq!(theme.accent, [0x12, 0x34, 0x56, 255]);
+        assert_eq!(theme.corner_radius, 6.0);
+        assert_eq!(theme.background, Theme::default().background);
     }
 
     #[test]
@@ -319,7 +344,11 @@ accent = "#ABCDEF"
 
         let configured = Appearance::load_from(config_dir, None);
         assert_eq!(configured.placement, Placement::Top);
-        assert_eq!(configured.theme.accent, [0xab, 0xcd, 0xef, 255]);
-        assert_eq!(configured.theme.background, Theme::default().background);
+        let theme = configured.theme.expect("inline theme");
+        assert_eq!(theme.accent, [0xab, 0xcd, 0xef, 255]);
+        assert_eq!(theme.background, Theme::default().background);
+
+        fs::write(config_dir.join("config.toml"), "theme = 'bad.toml'").unwrap();
+        assert!(Appearance::load_from(config_dir, None).theme.is_none());
     }
 }

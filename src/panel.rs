@@ -133,28 +133,53 @@ impl Panel {
 }
 
 pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
-    let theme = &appearance.theme;
-    let radius = theme.corner_radius;
-    let css = format!(
-        ".visor-lock {{ background-color: {background}; color: {text}; }}
-         .visor-card {{ border-radius: 22px; background-color: {card}; padding: 10px 28px 20px; }}
-         .visor-time {{ font-size: 58px; }}
-         .visor-date {{ font-size: 17px; color: {muted}; }}
-         .visor-status {{ font-size: 13px; color: {muted}; padding-top: 5px; }}
-         .visor-lock-icon {{ color: {accent}; }}
-         .visor-password {{ min-height: 40px; padding: 0 10px; border: 2px solid {muted};
-                             border-radius: {radius}px; background-color: {password}; }}
-         .visor-password.focused {{ border-color: {accent}; }}
-         .visor-password.error {{ border-color: {error}; }}
-         .visor-secret {{ font-size: 16px; }}",
-        background = color(theme.background),
-        text = color(theme.text),
-        card = color(theme.card),
-        muted = color(theme.muted_text),
-        accent = color(theme.accent),
-        password = color(theme.password_background),
-        error = color(theme.error),
+    let mut css = String::from(
+        r"
+        .visor-lock { background-color: @theme_base_color; color: @theme_fg_color; }
+        .visor-card { border-radius: 4px; background-color: @theme_bg_color; padding: 10px 28px 20px; }
+        .visor-time { font-size: 58px; }
+        .visor-date { font-size: 17px; opacity: 0.85; }
+        .visor-status { font-size: 13px; opacity: 0.85; padding-top: 5px; }
+        .visor-lock-icon { color: @theme_selected_bg_color; }
+        .visor-password {
+            min-height: 40px;
+            padding: 0 10px;
+            border: 2px solid alpha(@theme_fg_color, 0.45);
+            border-radius: 4px;
+            background-color: @theme_base_color;
+            color: @theme_text_color;
+        }
+        .visor-password.focused { border-color: @theme_selected_bg_color; }
+        .visor-password.error { border-color: @error_color; }
+        .visor-secret { font-size: 16px; }
+        ",
     );
+    if let Some(theme) = &appearance.theme {
+        css.push_str(&format!(
+            r"
+            .visor-lock {{ background-color: {background}; color: {text}; }}
+            .visor-card {{ border-radius: 22px; background-color: {card}; }}
+            .visor-date, .visor-status {{ color: {muted}; opacity: 1; }}
+            .visor-lock-icon {{ color: {accent}; }}
+            .visor-password {{
+                border-color: {muted};
+                border-radius: {radius}px;
+                background-color: {password};
+                color: {text};
+            }}
+            .visor-password.focused {{ border-color: {accent}; }}
+            .visor-password.error {{ border-color: {error}; }}
+            ",
+            background = color(theme.background),
+            text = color(theme.text),
+            card = color(theme.card),
+            muted = color(theme.muted_text),
+            accent = color(theme.accent),
+            radius = theme.corner_radius,
+            password = color(theme.password_background),
+            error = color(theme.error),
+        ));
+    }
     let provider = gtk::CssProvider::new();
     provider.load_from_data(&css);
     gtk::style_context_add_provider_for_display(
