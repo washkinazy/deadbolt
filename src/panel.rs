@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gtk::{gdk, pango, prelude::*};
+use gtk::{gdk, glib, pango, prelude::*};
 use jiff::ZonedDateTime;
 
 use crate::config::{Appearance, ClockFormat, Placement};
@@ -33,11 +33,34 @@ impl Panel {
         window.connect_close_request(|_| gtk::glib::Propagation::Stop);
         window.add_css_class("visor-lock");
         let root = gtk::Overlay::new();
+        let backdrop = gtk::DrawingArea::new();
+        let background = appearance.theme.as_ref().map_or_else(
+            || gtk_palette(&backdrop).background,
+            |theme| {
+                let [red, green, blue, _] = theme.background;
+                gdk::RGBA::new(
+                    f32::from(red) / 255.0,
+                    f32::from(green) / 255.0,
+                    f32::from(blue) / 255.0,
+                    1.0,
+                )
+            },
+        );
+        // Paint every lock-surface pixel even when there is no wallpaper.
+        backdrop.set_draw_func(move |_, context, _, _| {
+            context.set_source_rgb(
+                f64::from(background.red()),
+                f64::from(background.green()),
+                f64::from(background.blue()),
+            );
+            let _ = context.paint();
+        });
+        root.set_child(Some(&backdrop));
         let picture = gtk::Picture::builder()
             .can_shrink(true)
             .content_fit(gtk::ContentFit::Cover)
             .build();
-        root.set_child(Some(&picture));
+        root.add_overlay(&picture);
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
         card.add_css_class("visor-card");
@@ -132,13 +155,78 @@ impl Panel {
     }
 }
 
+struct GtkPalette {
+    background: gdk::RGBA,
+    foreground: gdk::RGBA,
+    dark_fallback: bool,
+}
+
+#[allow(deprecated, reason = "GTK has no replacement for named color lookup")]
+fn gtk_palette(widget: &impl IsA<gtk::Widget>) -> GtkPalette {
+    let settings = widget.settings();
+    // GTK 4.20 exposes the desktop portal preference separately from the
+    // application preference. Keep supporting the older GTK build baseline.
+    let portal_prefers_dark = settings
+        .find_property("gtk-interface-color-scheme")
+        .is_some_and(|property| {
+            let value = settings.property_value(property.name());
+            glib::EnumValue::from_value(&value).is_some_and(|(_, scheme)| scheme.nick() == "dark")
+        });
+    let dark = std::env::var_os("GTK_THEME").is_none()
+        && (portal_prefers_dark || settings.is_gtk_application_prefer_dark_theme());
+    let style = widget.style_context();
+    // A protected lock worker may be denied access to the settings portal.
+    // In that case the GTK CSS window palette can differ from legacy aliases.
+    let background = style
+        .lookup_color("window_bg_color")
+        .or_else(|| style.lookup_color("theme_bg_color"));
+    let foreground = style
+        .lookup_color("window_fg_color")
+        .or_else(|| style.lookup_color("theme_fg_color"));
+    if let Some(background) = background
+        && (!dark || brightness(background) < 0.5)
+    {
+        let foreground = foreground.unwrap_or_else(|| {
+            if brightness(background) < 0.5 {
+                gdk::RGBA::WHITE
+            } else {
+                gdk::RGBA::BLACK
+            }
+        });
+        return GtkPalette {
+            background,
+            foreground,
+            dark_fallback: false,
+        };
+    }
+    let shade = if dark { 35.0 / 255.0 } else { 0.96 };
+    GtkPalette {
+        background: gdk::RGBA::new(shade, shade, shade, 1.0),
+        foreground: if dark {
+            gdk::RGBA::WHITE
+        } else {
+            gdk::RGBA::BLACK
+        },
+        dark_fallback: dark,
+    }
+}
+
+fn brightness(color: gdk::RGBA) -> f32 {
+    0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
+}
+
 pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
-    let mut css = String::from(
+    let palette = gtk_palette(&gtk::DrawingArea::new());
+    let mut css = format!(
+        "@define-color visor_bg {}; @define-color visor_fg {};",
+        palette.background, palette.foreground,
+    );
+    css.push_str(
         r"
-        .visor-lock { background-color: @theme_bg_color; color: @theme_fg_color; }
+        .visor-lock { background-color: @visor_bg; color: @visor_fg; }
         .visor-card {
             border-radius: 4px;
-            background-color: mix(@theme_bg_color, @theme_fg_color, 0.07);
+            background-color: mix(@visor_bg, @visor_fg, 0.07);
             padding: 10px 28px 20px;
         }
         .visor-time { font-size: 58px; }
@@ -148,10 +236,10 @@ pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
         .visor-password {
             min-height: 40px;
             padding: 0 10px;
-            border: 2px solid alpha(@theme_fg_color, 0.45);
+            border: 2px solid alpha(@visor_fg, 0.45);
             border-radius: 4px;
-            background-color: @theme_bg_color;
-            color: @theme_fg_color;
+            background-color: @visor_bg;
+            color: @visor_fg;
         }
         .visor-password.focused { border-color: @theme_selected_bg_color; }
         .visor-password.error { border-color: @error_color; }
@@ -183,6 +271,16 @@ pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
             password = color(theme.password_background),
             error = color(theme.error),
         ));
+    } else if palette.dark_fallback {
+        // Keep the clock and prompt legible if GTK supplies a light palette
+        // alongside a dark desktop preference.
+        css.push_str(
+            r"
+            .visor-lock-icon { color: #99c1f1; }
+            .visor-password.focused { border-color: #99c1f1; }
+            .visor-password.error { border-color: #ff938a; }
+            ",
+        );
     }
     let provider = gtk::CssProvider::new();
     provider.load_from_data(&css);
