@@ -68,3 +68,16 @@ font = ""
 
 Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
 `config.toml`. A missing or unreadable wallpaper leaves the solid background.
+
+## Fedora RPM
+
+```sh
+sudo dnf copr enable washkinazy/vShell
+sudo dnf install visor
+```
+
+The RPM installs `/usr/bin/visor`. Update a session command that points directly
+to a local build before switching it to the packaged executable.
+Example settings and the Nord theme are under `/usr/share/visor/`.
+
+See [release and COPR setup](packaging/COPR.md).
