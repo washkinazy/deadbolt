@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/washkinazy/visor/compare/v1.1.0...v1.2.0) (2026-12-31)
+
+
+### Features
+
+* publish Fedora packages through COPR ([#16](https://github.com/washkinazy/visor/issues/16)) ([b15f4d0](https://github.com/washkinazy/visor/commit/b15f4d02e826b3532a86dfa17a8167b156088a6d))
+
 ## [1.1.0](https://github.com/washkinazy/visor/compare/v1.0.1...v1.1.0) (2026-12-31)
 
 
