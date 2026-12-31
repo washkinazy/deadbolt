@@ -1,13 +1,9 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use gtk::{gdk, glib, pango, prelude::*};
 use jiff::ZonedDateTime;
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use crate::config::{Appearance, ClockFormat, Placement};
-
-const CARD_WIDTH: f32 = 352.0;
-const CARD_HEIGHT: f32 = 226.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -17,181 +13,298 @@ pub enum Status {
     TooLong,
 }
 
-pub struct Prompt {
-    pub status: Status,
-    pub focused: bool,
-    pub count: usize,
-    pub caps_lock: bool,
-}
-
 pub struct Panel {
-    appearance: Appearance,
-    family: Option<String>,
-    fonts: FontSystem,
-    glyphs: SwashCache,
-    time: String,
-    date: String,
+    pub window: gtk::Window,
+    pub picture: gtk::Picture,
+    time: gtk::Label,
+    date: gtk::Label,
+    field: gtk::Box,
+    prompt: gtk::Label,
+    status: gtk::Label,
 }
 
 impl Panel {
-    pub fn new(appearance: Appearance) -> Self {
-        let fonts = FontSystem::new();
-        let family = appearance.font.as_ref().and_then(|name| {
-            fonts
-                .db()
-                .faces()
-                .flat_map(|face| &face.families)
-                .find(|(family, _)| family.eq_ignore_ascii_case(name))
-                .map(|(family, _)| family.clone())
+    pub fn new(appearance: &Appearance) -> Self {
+        let window = gtk::Window::builder()
+            .decorated(false)
+            .deletable(false)
+            .title("Visor")
+            .build();
+        window.connect_close_request(|_| gtk::glib::Propagation::Stop);
+        window.add_css_class("visor-lock");
+        let root = gtk::Overlay::new();
+        let backdrop = gtk::DrawingArea::new();
+        let background = appearance.theme.as_ref().map_or_else(
+            || gtk_palette(&backdrop).background,
+            |theme| {
+                let [red, green, blue, _] = theme.background;
+                gdk::RGBA::new(
+                    f32::from(red) / 255.0,
+                    f32::from(green) / 255.0,
+                    f32::from(blue) / 255.0,
+                    1.0,
+                )
+            },
+        );
+        // Paint every lock-surface pixel even when there is no wallpaper.
+        backdrop.set_draw_func(move |_, context, _, _| {
+            context.set_source_rgb(
+                f64::from(background.red()),
+                f64::from(background.green()),
+                f64::from(background.blue()),
+            );
+            let _ = context.paint();
         });
-        let (time, date) = clock_labels(&ZonedDateTime::now(), appearance.clock_format);
-        Self {
-            appearance,
-            family,
-            fonts,
-            glyphs: SwashCache::new(),
+        root.set_child(Some(&backdrop));
+        let picture = gtk::Picture::builder()
+            .can_shrink(true)
+            .content_fit(gtk::ContentFit::Cover)
+            .build();
+        root.add_overlay(&picture);
+
+        let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        card.add_css_class("visor-card");
+        card.set_halign(gtk::Align::Center);
+        card.set_valign(match appearance.placement {
+            Placement::Top => gtk::Align::Start,
+            Placement::Center => gtk::Align::Center,
+            Placement::Bottom => gtk::Align::End,
+        });
+        card.set_margin_top(24);
+        card.set_margin_bottom(24);
+        card.set_margin_start(16);
+        card.set_margin_end(16);
+
+        let time = label("visor-time", appearance.font.as_deref());
+        let date = label("visor-date", appearance.font.as_deref());
+        let prompt = label("visor-secret", appearance.font.as_deref());
+        prompt.set_hexpand(true);
+        prompt.set_xalign(0.0);
+        prompt.update_state(&[gtk::accessible::State::Hidden(true)]);
+        prompt.set_width_chars(19);
+        let status = label("visor-status", appearance.font.as_deref());
+        status.set_width_chars(29);
+        status.set_wrap(true);
+
+        let field = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        field.add_css_class("visor-password");
+        field.set_margin_top(18);
+        let icon = gtk::Image::from_icon_name("system-lock-screen-symbolic");
+        icon.add_css_class("visor-lock-icon");
+        field.append(&icon);
+        field.append(&prompt);
+        // This field is deliberately presentation-only. GTK never receives
+        // password text through an editable buffer or accessibility property.
+        field.update_property(&[gtk::accessible::Property::Label("Password")]);
+        card.append(&time);
+        card.append(&date);
+        card.append(&field);
+        card.append(&status);
+        root.add_overlay(&card);
+        window.set_child(Some(&root));
+
+        let panel = Self {
+            window,
+            picture,
             time,
             date,
-        }
-    }
-
-    pub fn background(&self) -> [u8; 4] {
-        self.appearance.theme.background
-    }
-
-    pub fn refresh_clock(&mut self) -> bool {
-        let (time, date) = clock_labels(&ZonedDateTime::now(), self.appearance.clock_format);
-        if time == self.time && date == self.date {
-            return false;
-        }
-        self.time = time;
-        self.date = date;
-        true
-    }
-
-    pub fn draw(&mut self, canvas: &mut [u8], size: (u32, u32), scale: u32, prompt: Prompt) {
-        let (width, _) = size;
-        let layout = Layout::new(size, scale, self.appearance.placement);
-        let Some(mut card) = Pixmap::new(layout.width, layout.height) else {
-            return;
-        };
-        let transform = Transform::from_scale(layout.factor, layout.factor);
-        let theme = &self.appearance.theme;
-        rounded(
-            &mut card,
-            [0.0, 0.0, CARD_WIDTH, CARD_HEIGHT],
-            22.0,
-            theme.card,
-            transform,
-        );
-
-        let field = [28.0, 138.0, CARD_WIDTH - 56.0, 44.0];
-        let field_outline = if matches!(prompt.status, Status::Denied | Status::TooLong) {
-            theme.error
-        } else if prompt.focused {
-            theme.accent
-        } else {
-            theme.muted_text
-        };
-        let border = if prompt.focused { 2.0 } else { 1.0 };
-        rounded(
-            &mut card,
             field,
-            theme.corner_radius,
-            field_outline,
-            transform,
-        );
-        rounded(
-            &mut card,
-            [
-                field[0] + border,
-                field[1] + border,
-                field[2] - 2.0 * border,
-                field[3] - 2.0 * border,
-            ],
-            (theme.corner_radius - border).max(0.0),
-            theme.password_background,
-            transform,
-        );
-        lock_icon(&mut card, theme.accent, transform);
+            prompt,
+            status,
+        };
+        panel.update_clock(appearance.clock_format);
+        panel.update_prompt(Status::Enter, false, 0, false);
+        panel
+    }
 
-        let footer = match prompt.status {
-            Status::Enter if prompt.caps_lock => "Caps Lock is on",
-            Status::Enter => "",
+    pub fn update_clock(&self, format: ClockFormat) {
+        let (time, date) = clock_labels(&ZonedDateTime::now(), format);
+        self.time.set_text(&time);
+        self.date.set_text(&date);
+    }
+
+    pub fn update_prompt(&self, status: Status, focused: bool, count: usize, caps_lock: bool) {
+        if focused {
+            self.field.add_css_class("focused");
+        } else {
+            self.field.remove_css_class("focused");
+        }
+        if matches!(status, Status::Denied | Status::TooLong) {
+            self.field.add_css_class("error");
+        } else {
+            self.field.remove_css_class("error");
+        }
+
+        if focused {
+            let mut value = "•".repeat(count.min(19));
+            if status != Status::Checking {
+                value.push('▏');
+            }
+            self.prompt.set_text(&value);
+        } else {
+            self.prompt.set_text("Password");
+        }
+
+        self.status.set_text(match status {
+            Status::Enter if caps_lock => "Caps Lock is on",
+            Status::Enter => " ",
             Status::Checking => "Checking password…",
             Status::Denied => "Could not unlock. Try again.",
             Status::TooLong => "Password too long. Press Escape to reset.",
-        };
-        let (text, muted) = (theme.text, theme.muted_text);
-        let (time, date) = (&self.time, &self.date);
-        let mut labels = Labels {
-            fonts: &mut self.fonts,
-            glyphs: &mut self.glyphs,
-            family: self
-                .family
-                .as_deref()
-                .map_or(Family::SansSerif, Family::Name),
-            scale: layout.factor,
-        };
-        labels.draw(&mut card, time, TextLine::centered(13.0, 58.0, text));
-        labels.draw(&mut card, date, TextLine::centered(91.0, 17.0, muted));
-        let field_text = match (prompt.focused, prompt.count) {
-            (false, _) => "Password".to_owned(),
-            (true, count) => "•".repeat(count.min(19)),
-        };
-        let end = labels.draw(
-            &mut card,
-            &field_text,
-            TextLine {
-                x: Some(62.0),
-                y: 150.0,
-                size: 16.0,
-                color: text,
-                weight: if prompt.focused {
-                    Weight::SEMIBOLD
-                } else {
-                    Weight::NORMAL
-                },
-            },
-        );
-        if prompt.focused && prompt.status != Status::Checking {
-            let caret_x = if prompt.count == 0 {
-                62.0
-            } else {
-                (end + 3.0).min(CARD_WIDTH - 40.0)
-            };
-            rounded(
-                &mut card,
-                [caret_x, 151.0, 2.0, 18.0],
-                1.0,
-                field_outline,
-                transform,
-            );
-        }
-        if !footer.is_empty() {
-            labels.draw(&mut card, footer, TextLine::centered(193.0, 13.0, muted));
-        }
-
-        let row_bytes = layout.width as usize * 4;
-        let stride = width as usize * 4;
-        for (index, line) in card.data().chunks_exact(row_bytes).enumerate() {
-            let start = (layout.top as usize + index) * stride + layout.left as usize * 4;
-            let target = &mut canvas[start..start + row_bytes];
-            for (dst, rgba) in target
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(line.as_chunks::<4>().0)
-            {
-                if rgba[3] == 0 {
-                    continue;
-                }
-                let [_, r, g, b] = u32::from_ne_bytes(*dst).to_be_bytes();
-                let [r, g, b] = blend([r, g, b], [rgba[0], rgba[1], rgba[2]], rgba[3]);
-                *dst = u32::from_be_bytes([0, r, g, b]).to_ne_bytes();
-            }
-        }
+        });
     }
+}
+
+struct GtkPalette {
+    background: gdk::RGBA,
+    foreground: gdk::RGBA,
+    dark_fallback: bool,
+}
+
+#[allow(deprecated, reason = "GTK has no replacement for named color lookup")]
+fn gtk_palette(widget: &impl IsA<gtk::Widget>) -> GtkPalette {
+    let settings = widget.settings();
+    // GTK 4.20 exposes the desktop portal preference separately from the
+    // application preference. Keep supporting the older GTK build baseline.
+    let portal_prefers_dark = settings
+        .find_property("gtk-interface-color-scheme")
+        .is_some_and(|property| {
+            let value = settings.property_value(property.name());
+            glib::EnumValue::from_value(&value).is_some_and(|(_, scheme)| scheme.nick() == "dark")
+        });
+    let dark = std::env::var_os("GTK_THEME").is_none()
+        && (portal_prefers_dark || settings.is_gtk_application_prefer_dark_theme());
+    let style = widget.style_context();
+    // A protected lock worker may be denied access to the settings portal.
+    // In that case the GTK CSS window palette can differ from legacy aliases.
+    let background = style
+        .lookup_color("window_bg_color")
+        .or_else(|| style.lookup_color("theme_bg_color"));
+    let foreground = style
+        .lookup_color("window_fg_color")
+        .or_else(|| style.lookup_color("theme_fg_color"));
+    if let Some(background) = background
+        && (!dark || brightness(background) < 0.5)
+    {
+        let foreground = foreground.unwrap_or_else(|| {
+            if brightness(background) < 0.5 {
+                gdk::RGBA::WHITE
+            } else {
+                gdk::RGBA::BLACK
+            }
+        });
+        return GtkPalette {
+            background,
+            foreground,
+            dark_fallback: false,
+        };
+    }
+    let shade = if dark { 35.0 / 255.0 } else { 0.96 };
+    GtkPalette {
+        background: gdk::RGBA::new(shade, shade, shade, 1.0),
+        foreground: if dark {
+            gdk::RGBA::WHITE
+        } else {
+            gdk::RGBA::BLACK
+        },
+        dark_fallback: dark,
+    }
+}
+
+fn brightness(color: gdk::RGBA) -> f32 {
+    0.2126 * color.red() + 0.7152 * color.green() + 0.0722 * color.blue()
+}
+
+pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
+    let palette = gtk_palette(&gtk::DrawingArea::new());
+    let mut css = format!(
+        "@define-color visor_bg {}; @define-color visor_fg {};",
+        palette.background, palette.foreground,
+    );
+    css.push_str(
+        r"
+        .visor-lock { background-color: @visor_bg; color: @visor_fg; }
+        .visor-card {
+            border-radius: 4px;
+            background-color: mix(@visor_bg, @visor_fg, 0.07);
+            padding: 10px 28px 20px;
+        }
+        .visor-time { font-size: 58px; }
+        .visor-date { font-size: 17px; opacity: 0.85; }
+        .visor-status { font-size: 13px; opacity: 0.85; padding-top: 5px; }
+        .visor-lock-icon { color: @theme_selected_bg_color; }
+        .visor-password {
+            min-height: 40px;
+            padding: 0 10px;
+            border: 2px solid alpha(@visor_fg, 0.45);
+            border-radius: 4px;
+            background-color: @visor_bg;
+            color: @visor_fg;
+        }
+        .visor-password.focused { border-color: @theme_selected_bg_color; }
+        .visor-password.error { border-color: @error_color; }
+        .visor-secret { font-size: 16px; }
+        ",
+    );
+    if let Some(theme) = &appearance.theme {
+        css.push_str(&format!(
+            r"
+            .visor-lock {{ background-color: {background}; color: {text}; }}
+            .visor-card {{ border-radius: 22px; background-color: {card}; }}
+            .visor-date, .visor-status {{ color: {muted}; opacity: 1; }}
+            .visor-lock-icon {{ color: {accent}; }}
+            .visor-password {{
+                border-color: {muted};
+                border-radius: {radius}px;
+                background-color: {password};
+                color: {text};
+            }}
+            .visor-password.focused {{ border-color: {accent}; }}
+            .visor-password.error {{ border-color: {error}; }}
+            ",
+            background = color(theme.background),
+            text = color(theme.text),
+            card = color(theme.card),
+            muted = color(theme.muted_text),
+            accent = color(theme.accent),
+            radius = theme.corner_radius,
+            password = color(theme.password_background),
+            error = color(theme.error),
+        ));
+    } else if palette.dark_fallback {
+        // Keep the clock and prompt legible if GTK supplies a light palette
+        // alongside a dark desktop preference.
+        css.push_str(
+            r"
+            .visor-lock-icon { color: #99c1f1; }
+            .visor-password.focused { border-color: #99c1f1; }
+            .visor-password.error { border-color: #ff938a; }
+            ",
+        );
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_data(&css);
+    gtk::style_context_add_provider_for_display(
+        display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+fn color([r, g, b, _]: [u8; 4]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+fn label(class: &str, font: Option<&str>) -> gtk::Label {
+    let label = gtk::Label::new(None);
+    label.add_css_class(class);
+    label.set_ellipsize(pango::EllipsizeMode::End);
+    if let Some(family) = font {
+        let attributes = pango::AttrList::new();
+        attributes.insert(pango::AttrString::new_family(family));
+        label.set_attributes(Some(&attributes));
+    }
+    label
 }
 
 fn clock_labels(now: &ZonedDateTime, format: ClockFormat) -> (String, String) {
@@ -213,188 +326,20 @@ pub fn clock_delay() -> Duration {
         - Duration::from_nanos(u64::from(elapsed.subsec_nanos()))
 }
 
-struct Layout {
-    width: u32,
-    height: u32,
-    left: u32,
-    top: u32,
-    factor: f32,
-}
-
-impl Layout {
-    fn new((width, height): (u32, u32), scale: u32, placement: Placement) -> Self {
-        let factor = (scale as f32)
-            .min(width as f32 / (CARD_WIDTH + 32.0))
-            .min(height as f32 / (CARD_HEIGHT + 48.0));
-        let card_width = (CARD_WIDTH * factor).ceil() as u32;
-        let card_height = (CARD_HEIGHT * factor).ceil() as u32;
-        let remaining = height.saturating_sub(card_height);
-        let inset = ((24.0 * factor).round() as u32).min(remaining / 2);
-        Self {
-            width: card_width,
-            height: card_height,
-            left: width.saturating_sub(card_width) / 2,
-            top: match placement {
-                Placement::Top => inset,
-                Placement::Center => remaining / 2,
-                Placement::Bottom => remaining - inset,
-            },
-            factor,
-        }
-    }
-}
-
-struct TextLine {
-    x: Option<f32>,
-    y: f32,
-    size: f32,
-    color: [u8; 4],
-    weight: Weight,
-}
-
-impl TextLine {
-    fn centered(y: f32, size: f32, color: [u8; 4]) -> Self {
-        Self {
-            x: None,
-            y,
-            size,
-            color,
-            weight: Weight::SEMIBOLD,
-        }
-    }
-}
-
-struct Labels<'a> {
-    fonts: &'a mut FontSystem,
-    glyphs: &'a mut SwashCache,
-    family: Family<'a>,
-    scale: f32,
-}
-
-impl Labels<'_> {
-    fn draw(&mut self, card: &mut Pixmap, text: &str, line: TextLine) -> f32 {
-        let size = (line.size * self.scale).max(1.0);
-        let mut buffer = Buffer::new(self.fonts, Metrics::new(size, size * 1.15));
-        buffer.set_text(
-            text,
-            &Attrs::new().family(self.family).weight(line.weight),
-            Shaping::Advanced,
-            None,
-        );
-        buffer.shape_until_scroll(self.fonts, false);
-        let width = card.width() as i32;
-        let height = card.height() as i32;
-        let text_width = buffer.layout_runs().next().map_or(0.0, |run| run.line_w);
-        let origin_x = line.x.map_or_else(
-            || ((width as f32 - text_width) / 2.0).round(),
-            |x| x * self.scale,
-        ) as i32;
-        let origin_y = (line.y * self.scale).round() as i32;
-        let text_right = width - (line.x.map_or(8.0, |_| 38.0) * self.scale) as i32;
-        let data = card.data_mut();
-        let [r, g, b, a] = line.color;
-        buffer.draw(
-            self.fonts,
-            self.glyphs,
-            Color::rgba(r, g, b, a),
-            |x, y, _, _, ink| {
-                let x = origin_x + x;
-                let y = origin_y + y;
-                if (0..text_right).contains(&x) && (0..height).contains(&y) {
-                    let start = ((y * width + x) * 4) as usize;
-                    let pixel = &mut data[start..start + 4];
-                    let alpha = ink.a();
-                    let [r, g, b] = blend(
-                        [pixel[0], pixel[1], pixel[2]],
-                        [ink.r(), ink.g(), ink.b()].map(|channel| attenuate(channel, alpha)),
-                        alpha,
-                    );
-                    pixel.copy_from_slice(&[r, g, b, alpha + attenuate(pixel[3], 255 - alpha)]);
-                }
-            },
-        );
-        (origin_x as f32 + text_width) / self.scale
-    }
-}
-
-fn attenuate(channel: u8, alpha: u8) -> u8 {
-    ((u16::from(channel) * u16::from(alpha) + 127) / 255) as u8
-}
-
-fn blend(background: [u8; 3], ink: [u8; 3], alpha: u8) -> [u8; 3] {
-    std::array::from_fn(|i| ink[i] + attenuate(background[i], 255 - alpha))
-}
-
-fn lock_icon(canvas: &mut Pixmap, color: [u8; 4], transform: Transform) {
-    let mut shackle = PathBuilder::new();
-    shackle.move_to(41.0, 158.0);
-    shackle.line_to(41.0, 156.0);
-    shackle.cubic_to(41.0, 150.0, 49.0, 150.0, 49.0, 156.0);
-    shackle.line_to(49.0, 158.0);
-    if let Some(shackle) = shackle.finish() {
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
-        let stroke = Stroke {
-            width: 1.5,
-            ..Stroke::default()
-        };
-        canvas.stroke_path(&shackle, &paint, &stroke, transform, None);
-    }
-    rounded(canvas, [38.0, 157.0, 14.0, 11.0], 2.0, color, transform);
-}
-
-fn rounded(canvas: &mut Pixmap, area: [f32; 4], radius: f32, color: [u8; 4], transform: Transform) {
-    let [x, y, width, height] = area;
-    let right = x + width;
-    let bottom = y + height;
-    let r = radius.min(width / 2.0).min(height / 2.0);
-    let mut path = PathBuilder::new();
-    path.move_to(x + r, y);
-    path.line_to(right - r, y);
-    path.quad_to(right, y, right, y + r);
-    path.line_to(right, bottom - r);
-    path.quad_to(right, bottom, right - r, bottom);
-    path.line_to(x + r, bottom);
-    path.quad_to(x, bottom, x, bottom - r);
-    path.line_to(x, y + r);
-    path.quad_to(x, y, x + r, y);
-    path.close();
-    if let Some(path) = path.finish() {
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(color[0], color[1], color[2], color[3]);
-        canvas.fill_path(&path, &paint, FillRule::Winding, transform, None);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn formats_time_and_date_from_the_same_instant() {
-        let now: ZonedDateTime = "2026-01-04T00:09:00+00:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-05-06T19:14:00+00:00[UTC]".parse().unwrap();
         assert_eq!(
             clock_labels(&now, ClockFormat::TwentyFour),
-            ("00:09".into(), "Sunday, January 4".into())
+            ("19:14".into(), "Wednesday, May 6".into())
         );
         assert_eq!(
             clock_labels(&now, ClockFormat::Twelve),
-            ("12:09 AM".into(), "Sunday, January 4".into())
+            ("7:14 PM".into(), "Wednesday, May 6".into())
         );
-    }
-
-    #[test]
-    fn places_the_whole_card() {
-        let size = (1920, 1080);
-        let top = Layout::new(size, 1, Placement::Top);
-        let center = Layout::new(size, 1, Placement::Center);
-        let bottom = Layout::new(size, 1, Placement::Bottom);
-        assert_eq!(top.left, center.left);
-        assert_eq!(center.left, bottom.left);
-        assert_eq!(top.top, 24);
-        assert_eq!(center.top, (1080 - center.height) / 2);
-        assert_eq!(bottom.top, 1080 - bottom.height - 24);
-        let small = Layout::new((60, 40), 4, Placement::Bottom);
-        assert!(small.left + small.width <= 60 && small.top + small.height <= 40);
     }
 }

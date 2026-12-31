@@ -4,21 +4,22 @@ clock_format = "24h" # 24h, 12h
 
 # Use an absolute path, ~/path, or a path relative to this file.
 wallpaper = ""
-# Leave empty to use the Nord Dark settings below.
+# Leave empty to follow the system GTK theme when no inline overrides are set.
 # Set "themes/nord.toml" or point to another TOML file to import a theme.
 theme = ""
 
-# Leave empty to use the system sans-serif font.
+# Leave empty to use the system GTK font.
 font = ""
 
-[colors]
-background = "#2E3440"
-card = "#3B4252"
-text = "#ECEFF4"
-muted_text = "#D8DEE9"
-accent = "#88C0D0"
-password_background = "#2E3440"
-error = "#BF616A"
-
-[password]
-corner_radius = 10
+# Uncomment these tables to use inline Nord Dark colors and password corners.
+# [colors]
+# background = "#2E3440"
+# card = "#3B4252"
+# text = "#ECEFF4"
+# muted_text = "#D8DEE9"
+# accent = "#88C0D0"
+# password_background = "#2E3440"
+# error = "#BF616A"
+#
+# [password]
+# corner_radius = 10

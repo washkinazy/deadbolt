@@ -21,7 +21,7 @@ const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 const PAM_USER: c_int = 2;
 const PAM_DISALLOW_NULL_AUTHTOK: c_int = 0x0001;
-const PASSWORD_CAPACITY: usize = 512;
+pub const PASSWORD_CAPACITY: usize = 512;
 const SERVICE: &CStr = c"system-auth";
 
 #[repr(C)]
@@ -78,8 +78,8 @@ fn wipe(bytes: &mut [u8]) {
     unsafe { explicit_bzero(bytes.as_mut_ptr().cast(), bytes.len()) }
 }
 
-pub fn wipe_text(text: String) {
-    wipe(&mut text.into_bytes());
+pub fn wipe_text(bytes: &mut [u8]) {
+    wipe(bytes);
 }
 
 pub struct Password {

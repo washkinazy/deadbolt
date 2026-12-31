@@ -1,865 +1,620 @@
 use std::{
+    cell::RefCell,
+    env,
+    ffi::OsStr,
     io::{self, Write},
+    os::fd::AsRawFd,
+    rc::Rc,
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
-use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, channel, generic::Generic};
-use calloop_wayland_source::WaylandSource;
-use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
-    delegate_dispatch2, delegate_registry,
-    output::{OutputHandler, OutputState},
-    registry::{ProvidesRegistryState, RegistryState},
-    registry_handlers,
-    seat::{
-        Capability, SeatHandler, SeatState,
-        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
-    },
-    session_lock::{
-        SessionLock, SessionLockHandler, SessionLockState, SessionLockSurface,
-        SessionLockSurfaceConfigure,
-    },
-    shm::{Shm, ShmHandler, slot::SlotPool},
-};
-use wayland_client::{
-    Connection, Proxy, QueueHandle, delegate_noop,
-    globals::registry_queue_init,
-    protocol::{wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface},
-};
-
-use wayland_protocols::wp::viewporter::client::{
-    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
-};
+use anyhow::{Context, Result, ensure};
+use gtk::{gdk, glib, glib::translate::IntoGlib, prelude::*};
+use gtk4_session_lock::Instance;
+use xkbcommon::xkb::{self, compose};
 
 use crate::{
-    auth::{Password, Policy, wipe_text},
+    auth::{PASSWORD_CAPACITY, Password, Policy, wipe_text},
     config::Appearance,
-    panel::{Panel, Prompt, Status, clock_delay},
-    session::{Claim, READY},
-    wallpaper::Wallpaper,
+    panel::{self, Panel, Status},
+    session::{Claim, READY, ReadySocket},
+    wallpaper,
 };
 
-const MAX_PIXELS: u64 = 24 * 1024 * 1024;
 const RETRY_DELAY: Duration = Duration::from_millis(800);
 
-struct Display {
-    output: wl_output::WlOutput,
-    lock: SessionLockSurface,
-    viewport: Option<WpViewport>,
-    size: Option<(u32, u32)>,
-    scale: i32,
-    drawing: bool,
-    dirty: bool,
-    background: Option<Background>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Pending,
+    Confirmed,
+    Unlocking,
+    Ended,
 }
 
-impl Drop for Display {
-    fn drop(&mut self) {
-        if let Some(viewport) = &self.viewport {
-            viewport.destroy();
-        }
-    }
-}
-
-struct Background {
-    size: (u32, u32),
-    pixels: Option<Vec<u8>>,
-}
-
-struct Locker {
-    compositor: CompositorState,
-    viewporter: Option<WpViewporter>,
-    outputs: OutputState,
-    registry: RegistryState,
-    seats: SeatState,
-    loop_handle: LoopHandle<'static, Locker>,
-    shm: Shm,
-    pool: SlotPool,
-    session_lock: Option<SessionLock>,
-    displays: Vec<Display>,
-    keyboards: Vec<(wl_seat::WlSeat, wl_keyboard::WlKeyboard)>,
-    focus: Option<(wl_keyboard::WlKeyboard, wl_surface::WlSurface)>,
-    caps_lock: bool,
+struct State {
+    phase: Phase,
+    error: Option<&'static str>,
+    claim: Claim,
+    ready: Option<(ReadySocket, glib::SourceId)>,
+    auth: Policy,
+    auth_send: mpsc::Sender<bool>,
+    auth_receive: mpsc::Receiver<bool>,
     password: Password,
+    compose: Option<compose::State>,
     status: Status,
     retry_at: Instant,
-    confirmed: bool,
-    finished: bool,
-    authenticated: bool,
-    auth: Policy,
-    auth_results: channel::Sender<bool>,
-    panel: Panel,
-    wallpaper: Option<Wallpaper>,
+    focus: Option<gdk::Monitor>,
+    enter_down: bool,
+    caps_lock: bool,
+    appearance: Appearance,
+    panels: Vec<(gdk::Monitor, Panel)>,
+    wallpaper: Option<gdk::MemoryTexture>,
+    wallpaper_receive: mpsc::Receiver<wallpaper::Wallpaper>,
+    next_clock: Instant,
 }
 
 pub fn run(auth: Policy, claim: Claim) -> Result<()> {
-    let connection = claim.connect()?;
-    let (globals, queue) = registry_queue_init(&connection).context("read Wayland globals")?;
-    let qh = queue.handle();
-    let shm = Shm::bind(&globals, &qh).context("bind Wayland shared memory")?;
-    let (auth_results, replies) = channel::channel();
-    let mut event_loop: EventLoop<Locker> =
-        EventLoop::try_new().context("start the locker event loop")?;
-    let handle = event_loop.handle();
-    let mut appearance = Appearance::load();
-    let wallpaper_path = appearance.wallpaper.take();
-    let mut locker = Locker {
-        compositor: CompositorState::bind(&globals, &qh).context("bind the Wayland compositor")?,
-        viewporter: globals.bind(&qh, 1..=1, ()).ok(),
-        outputs: OutputState::new(&globals, &qh),
-        registry: RegistryState::new(&globals),
-        seats: SeatState::new(&globals, &qh),
-        loop_handle: handle.clone(),
-        pool: SlotPool::new(4096, &shm).context("allocate lock surface buffers")?,
-        shm,
-        session_lock: None,
-        displays: Vec::new(),
-        keyboards: Vec::new(),
-        focus: None,
-        caps_lock: false,
+    claim.verify_display()?;
+    gdk::set_allowed_backends("wayland");
+    gtk::init().context("initialize GTK on Wayland")?;
+    claim.verify_display()?;
+    let display = gdk::Display::default().context("open the Wayland display")?;
+    ensure!(
+        gtk4_session_lock::is_supported(),
+        "the compositor does not support the Wayland session-lock protocol"
+    );
+
+    let appearance = Appearance::load();
+    panel::install_theme(&display, &appearance);
+    let (wallpaper_send, wallpaper_receive) = mpsc::channel();
+    if let Some(path) = appearance.wallpaper.clone()
+        && let Err(error) = thread::Builder::new()
+            .name("visor-wallpaper".into())
+            .spawn(move || match wallpaper::load(&path) {
+                Ok(image) => {
+                    let _ = wallpaper_send.send(image);
+                }
+                Err(error) => eprintln!("visor: load wallpaper. {error:#}"),
+            })
+    {
+        eprintln!("visor: start wallpaper worker. {error}");
+    }
+    let (auth_send, auth_receive) = mpsc::channel();
+    let state = Rc::new(RefCell::new(State {
+        phase: Phase::Pending,
+        error: None,
+        claim,
+        ready: None,
+        auth,
+        auth_send,
+        auth_receive,
         password: Password::default(),
+        compose: password_compose(),
         status: Status::Enter,
         retry_at: Instant::now(),
-        confirmed: false,
-        finished: false,
-        authenticated: false,
-        auth,
-        auth_results,
-        panel: Panel::new(appearance),
+        focus: None,
+        enter_down: false,
+        caps_lock: false,
+        appearance,
+        panels: Vec::new(),
         wallpaper: None,
-    };
-    WaylandSource::new(connection.clone(), queue)
-        .insert(handle.clone())
-        .map_err(|error| anyhow!("listen for Wayland events. {error}"))?;
-    handle
-        .insert_source(replies, |event, _, locker| {
-            if let channel::Event::Msg(success) = event {
-                locker.auth_result(success);
-            }
-        })
-        .map_err(|error| anyhow!("listen for PAM results. {error}"))?;
+        wallpaper_receive,
+        next_clock: Instant::now() + panel::clock_delay(),
+    }));
+    let main_loop = glib::MainLoop::new(None, false);
+    let lock = Instance::new();
 
-    locker.session_lock = Some(
-        SessionLockState::new(&globals, &qh)
-            .lock(&qh)
-            .context("request ext-session-lock from the compositor")?,
+    let owner = Rc::downgrade(&state);
+    lock.connect_monitor(move |lock, monitor| {
+        if let Some(state) = owner.upgrade() {
+            add_panel(&state, lock, monitor);
+        }
+    });
+    let owner = Rc::downgrade(&state);
+    lock.connect_locked(move |_| {
+        if let Some(state) = owner.upgrade() {
+            confirm(&state);
+        }
+    });
+    let owner = Rc::downgrade(&state);
+    let stopped = main_loop.clone();
+    lock.connect_failed(move |_| {
+        if let Some(state) = owner.upgrade() {
+            state
+                .borrow_mut()
+                .end(Some("the compositor declined the Visor lock"));
+        }
+        stopped.quit();
+    });
+    let owner = Rc::downgrade(&state);
+    let stopped = main_loop.clone();
+    lock.connect_unlocked(move |_| {
+        if let Some(state) = owner.upgrade() {
+            let mut state = state.borrow_mut();
+            if state.phase != Phase::Unlocking {
+                state.end(Some("the compositor revoked the Visor lock"));
+                stopped.quit();
+            }
+        }
+    });
+
+    ensure!(lock.lock(), "the compositor declined the Visor lock");
+    let owner = Rc::downgrade(&state);
+    let weak_lock = lock.downgrade();
+    let stopped = main_loop.clone();
+    let timer = glib::timeout_add_local_full(
+        Duration::from_millis(50),
+        glib::Priority::DEFAULT_IDLE,
+        move || {
+            if let (Some(state), Some(lock)) = (owner.upgrade(), weak_lock.upgrade()) {
+                let removed = state.borrow_mut().take_invalid_panels();
+                drop(removed);
+                let authenticated = state.borrow_mut().tick();
+                if authenticated && lock.is_locked() {
+                    // Mark first, then call into GTK. The library reports our own
+                    // unlocked signal synchronously before sending the request.
+                    state.borrow_mut().begin_unlock();
+                    lock.unlock(); // The library roundtrips before returning.
+                    state.borrow_mut().end(None);
+                    stopped.quit();
+                }
+            }
+            glib::ControlFlow::Continue
+        },
     );
-    for output in locker.outputs.outputs().collect::<Vec<_>>() {
-        locker.add_output(output, &qh);
+    if state.borrow().phase != Phase::Ended {
+        main_loop.run();
     }
-
-    if let Some(path) = wallpaper_path {
-        let (sender, receiver) = channel::channel();
-        let listener = handle.insert_source(receiver, |event, _, locker| {
-            if let channel::Event::Msg(wallpaper) = event {
-                locker.wallpaper = Some(wallpaper);
-                locker.redraw();
-            }
-        });
-        match listener {
-            Ok(_) => {
-                if let Err(error) =
-                    thread::Builder::new()
-                        .name("visor-wallpaper".into())
-                        .spawn(move || match Wallpaper::load(&path) {
-                            Ok(wallpaper) => {
-                                let _ = sender.send(wallpaper);
-                            }
-                            Err(error) => eprintln!("visor: load wallpaper. {error:#}"),
-                        })
-                {
-                    eprintln!("visor: start the wallpaper worker. {error}");
-                }
-            }
-            Err(error) => eprintln!("visor: listen for wallpaper. {error}"),
-        }
-    }
-
-    let mut ready = None;
-    let mut ready_attempted = false;
-    loop {
-        // Process revocation before announcing readiness or handling a successful PAM result.
-        if locker.finished {
-            bail!("the compositor declined or revoked the Visor lock");
-        }
-        if locker.authenticated && locker.confirmed {
-            if let Some((token, socket)) = ready.take() {
-                handle.remove(token);
-                drop(socket);
-            }
-            locker.confirmed = false;
-            let lock = locker
-                .session_lock
-                .take()
-                .context("find the active session lock")?;
-            lock.unlock();
-            connection
-                .roundtrip()
-                .context("confirm the compositor processed the unlock")?;
-            return Ok(());
-        }
-        if locker.confirmed && !ready_attempted {
-            ready_attempted = true;
-            // If IPC setup fails, the active lock and its password prompt remain usable.
-            // The caller receives a timeout and cannot proceed as though it had confirmation.
-            let socket = claim.confirmed();
-            if let Ok(socket) = socket {
-                let listener = socket
-                    .listener
-                    .try_clone()
-                    .context("clone the Visor confirmation socket");
-                match listener.and_then(|listener| {
-                    handle
-                        .insert_source(
-                            Generic::new(listener, Interest::READ, Mode::Level),
-                            |_, listener, state| {
-                                for _ in 0..32 {
-                                    match listener.accept() {
-                                        Ok((mut stream, _)) => {
-                                            if state.confirmed
-                                                && !state.authenticated
-                                                && !state.finished
-                                            {
-                                                let _ = stream.set_nonblocking(true);
-                                                let _ = stream.write_all(&[READY]);
-                                            }
-                                        }
-                                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                                            break;
-                                        }
-                                        Err(error)
-                                            if error.kind() == io::ErrorKind::Interrupted =>
-                                        {
-                                            continue;
-                                        }
-                                        Err(error) => {
-                                            eprintln!(
-                                                "visor: stop accepting lock confirmations. {error}"
-                                            );
-                                            return Ok(PostAction::Disable);
-                                        }
-                                    }
-                                }
-                                Ok(PostAction::Continue)
-                            },
-                        )
-                        .map_err(|error| anyhow!("listen for Visor confirmation. {error}"))
-                }) {
-                    Ok(token) => ready = Some((token, socket)),
-                    Err(error) => eprintln!("visor: {error:#}"),
-                }
-            } else if let Err(error) = socket {
-                eprintln!("visor: {error:#}");
-            }
-        }
-
-        // Set the timeout before sampling local time so a minute boundary between
-        // the two operations cannot delay the clock refresh for another minute.
-        let delay = clock_delay();
-        if locker.panel.refresh_clock() {
-            locker.redraw();
-        }
-        locker.draw(&qh);
-        event_loop
-            .dispatch(Some(delay), &mut locker)
-            .context("dispatch lock events")?;
-    }
+    timer.remove();
+    let error = state.borrow().error;
+    ensure!(error.is_none(), "{}", error.unwrap_or_default());
+    Ok(())
 }
 
-impl Locker {
-    fn add_output(&mut self, output: wl_output::WlOutput, qh: &QueueHandle<Self>) {
-        let Some(lock) = &self.session_lock else {
-            return;
-        };
-        if self.displays.iter().any(|display| display.output == output) {
+fn confirm(state: &Rc<RefCell<State>>) {
+    if state.borrow().phase != Phase::Pending {
+        return;
+    }
+    state.borrow_mut().phase = Phase::Confirmed;
+    let socket = {
+        let state = state.borrow();
+        state
+            .claim
+            .verify_display()
+            .and_then(|()| state.claim.confirmed())
+    };
+    let socket = match socket {
+        Ok(socket) => socket,
+        Err(error) => {
+            // Keep a confirmed lock usable. A readiness failure prevents
+            // Vigil from suspending without a verified lock notification.
+            eprintln!("visor: publish confirmation. {error:#}");
             return;
         }
-        let surface = self.compositor.create_surface(qh);
-        let viewport = self
-            .viewporter
-            .as_ref()
-            .map(|viewporter| viewporter.get_viewport(&surface, qh, ()));
-        let lock_surface = lock.create_lock_surface(surface, &output, qh);
-        let scale = self
-            .outputs
-            .info(&output)
-            .map_or(1, |info| info.scale_factor.clamp(1, 4));
-        self.displays.push(Display {
-            output,
-            lock: lock_surface,
-            viewport,
-            size: None,
-            scale,
-            drawing: false,
-            dirty: true,
-            background: None,
-        });
-    }
-
-    fn redraw(&mut self) {
-        for display in &mut self.displays {
-            display.dirty = true;
-        }
-    }
-
-    fn draw(&mut self, qh: &QueueHandle<Self>) {
-        for display in &mut self.displays {
-            if display.drawing || !display.dirty {
-                continue;
-            }
-            let Some((width, height)) = display.size else {
-                continue;
+    };
+    let owner = Rc::downgrade(state);
+    let source = glib::source::unix_fd_add_local_full(
+        socket.listener.as_raw_fd(),
+        glib::Priority::DEFAULT_IDLE,
+        glib::IOCondition::IN,
+        move |_, _| {
+            let Some(state) = owner.upgrade() else {
+                return glib::ControlFlow::Continue;
             };
-            display.dirty = false;
-            let on_focus = self
-                .focus
-                .as_ref()
-                .is_some_and(|(_, surface)| *surface == *display.lock.wl_surface());
-            let result = draw_display(
-                &mut self.pool,
-                &mut self.panel,
-                display,
-                (width, height),
-                Prompt {
-                    status: self.status,
-                    focused: on_focus,
-                    count: if on_focus {
-                        self.password.len_chars()
-                    } else {
-                        0
-                    },
-                    caps_lock: on_focus && self.caps_lock,
-                },
-                self.wallpaper.as_ref(),
-                qh,
-            );
-            if let Err(error) = result {
-                // Keep the compositor lock intact even if an output cannot be drawn.
-                eprintln!("visor: draw a lock surface. {error:#}");
+            let state = state.borrow();
+            if let Some((socket, _)) = &state.ready {
+                for _ in 0..32 {
+                    match socket.listener.accept() {
+                        Ok((mut stream, _)) => {
+                            if state.phase == Phase::Confirmed
+                                && state.claim.verify_display().is_ok()
+                                && stream.set_nonblocking(true).is_ok()
+                            {
+                                let _ = stream.write_all(&[READY]);
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        },
+    );
+    state.borrow_mut().ready = Some((socket, source));
+}
+
+fn add_panel(state: &Rc<RefCell<State>>, lock: &Instance, monitor: &gdk::Monitor) {
+    let panel = {
+        let state = state.borrow();
+        if !matches!(state.phase, Phase::Pending | Phase::Confirmed)
+            || state.panels.iter().any(|(item, _)| item == monitor)
+        {
+            return;
+        }
+        let panel = Panel::new(&state.appearance);
+        if let Some(wallpaper) = &state.wallpaper {
+            panel.picture.set_paintable(Some(wallpaper));
+        }
+        panel
+    };
+
+    let owner = Rc::downgrade(state);
+    let output = monitor.clone();
+    panel.window.connect_is_active_notify(move |window| {
+        if let Some(state) = owner.upgrade() {
+            let mut state = state.borrow_mut();
+            if window.is_active() {
+                state.focus(&output);
+                state.refresh_caps(window);
+            } else if state.focus.as_ref() == Some(&output) {
+                state.clear_focus();
+            }
+            state.redraw();
+        }
+    });
+
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let owner = Rc::downgrade(state);
+    let output = monitor.clone();
+    let window = panel.window.downgrade();
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        if let (Some(state), Some(window)) = (owner.upgrade(), window.upgrade()) {
+            let mut state = state.borrow_mut();
+            if window.is_active() {
+                state.focus(&output);
+                state.key_pressed(key, modifiers);
+                state.redraw();
             }
         }
+        glib::Propagation::Stop
+    });
+    let owner = Rc::downgrade(state);
+    keys.connect_key_released(move |_, key, _, _| {
+        if matches!(key, gdk::Key::Return | gdk::Key::KP_Enter)
+            && let Some(state) = owner.upgrade()
+        {
+            state.borrow_mut().enter_down = false;
+        }
+    });
+    let owner = Rc::downgrade(state);
+    let output = monitor.clone();
+    keys.connect_modifiers(move |_, modifiers| {
+        if let Some(state) = owner.upgrade() {
+            let mut state = state.borrow_mut();
+            if state.focus.as_ref() == Some(&output) {
+                state.caps_lock = modifiers.contains(gdk::ModifierType::LOCK_MASK);
+                state.redraw();
+            }
+        }
+        glib::Propagation::Proceed
+    });
+    panel.window.add_controller(keys);
+
+    let window = panel.window.clone();
+    state.borrow_mut().panels.push((monitor.clone(), panel));
+    lock.assign_window_to_monitor(&window, monitor);
+}
+
+impl State {
+    fn end(&mut self, error: Option<&'static str>) {
+        self.phase = Phase::Ended;
+        self.error = error;
+        self.password.clear();
+        self.reset_compose();
+        self.remove_ready();
     }
 
-    fn attempt_auth(&mut self) {
-        if !self.confirmed
-            || self.finished
-            || self.status == Status::Checking
-            || self.password.is_empty()
-            || Instant::now() < self.retry_at
-            || self.status == Status::TooLong
-        {
-            return;
-        }
-        let password = std::mem::take(&mut self.password);
-        let auth = self.auth.clone();
-        let results = self.auth_results.clone();
-        self.status = Status::Checking;
-        self.redraw();
-
-        if let Err(error) = thread::Builder::new()
-            .name("visor-pam".into())
-            .spawn(move || {
-                let success = auth.authenticate(password);
-                let _ = results.send(success);
-            })
-        {
-            eprintln!("visor: start the PAM worker. {error}");
-            self.auth_result(false);
+    fn remove_ready(&mut self) {
+        if let Some((socket, source)) = self.ready.take() {
+            source.remove();
+            drop(socket);
         }
     }
 
-    fn auth_result(&mut self, success: bool) {
-        if !self.confirmed || self.finished || self.status != Status::Checking {
-            return;
-        }
-        if success {
-            self.authenticated = true;
-        } else {
-            self.retry_at = Instant::now() + RETRY_DELAY;
-            self.status = Status::Denied;
-            self.redraw();
+    fn begin_unlock(&mut self) {
+        self.phase = Phase::Unlocking;
+        self.remove_ready();
+    }
+
+    fn focus(&mut self, monitor: &gdk::Monitor) {
+        if self.focus.as_ref() != Some(monitor) {
+            self.clear_focus();
+            self.focus = Some(monitor.clone());
         }
     }
 
     fn clear_focus(&mut self) {
         self.focus = None;
         self.caps_lock = false;
+        self.enter_down = false;
         self.password.clear();
+        self.reset_compose();
         if self.status != Status::Checking {
             self.status = Status::Enter;
         }
+    }
+
+    fn refresh_caps(&mut self, window: &gtk::Window) {
+        self.caps_lock = WidgetExt::display(window)
+            .default_seat()
+            .and_then(|seat| seat.keyboard())
+            .is_some_and(|keyboard| keyboard.is_caps_locked());
+    }
+
+    fn redraw(&self) {
+        for (monitor, panel) in &self.panels {
+            let focused = self.focus.as_ref() == Some(monitor);
+            panel.update_prompt(
+                self.status,
+                focused,
+                if focused {
+                    self.password.len_chars()
+                } else {
+                    0
+                },
+                focused && self.caps_lock,
+            );
+        }
+    }
+
+    fn key_pressed(&mut self, key: gdk::Key, modifiers: gdk::ModifierType) {
+        if self.phase != Phase::Confirmed || self.status == Status::Checking {
+            return;
+        }
+        self.caps_lock = modifiers.contains(gdk::ModifierType::LOCK_MASK);
+        match key {
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                if !std::mem::replace(&mut self.enter_down, true) {
+                    self.attempt_auth();
+                }
+            }
+            gdk::Key::Escape => {
+                self.reset_compose();
+                self.password.clear();
+                self.status = Status::Enter;
+            }
+            gdk::Key::BackSpace => {
+                self.reset_compose();
+                self.password.pop();
+                self.status = Status::Enter;
+            }
+            _ => {
+                let blocked = gdk::ModifierType::CONTROL_MASK
+                    | gdk::ModifierType::SUPER_MASK
+                    | gdk::ModifierType::META_MASK
+                    | gdk::ModifierType::ALT_MASK;
+                if self.status != Status::TooLong && !modifiers.intersects(blocked) {
+                    self.type_password_key(key);
+                }
+            }
+        }
+    }
+
+    fn type_password_key(&mut self, key: gdk::Key) {
+        let mut bytes = [0; PASSWORD_CAPACITY];
+        let composition = self.compose.as_mut().map_or(Composition::Plain, |compose| {
+            composed_text(compose, key, &mut bytes)
+        });
+        match composition {
+            Composition::Text(length) => {
+                if let Ok(text) = std::str::from_utf8(&bytes[..length]) {
+                    self.push_text(text);
+                }
+            }
+            Composition::TooLong => {
+                self.password.clear();
+                self.status = Status::TooLong;
+            }
+            Composition::Pending => {}
+            Composition::Plain => {
+                if let Some(character) = key.to_unicode()
+                    && !character.is_control()
+                {
+                    self.push_text(character.encode_utf8(&mut bytes));
+                }
+            }
+        }
+        wipe_text(&mut bytes);
+    }
+
+    fn push_text(&mut self, text: &str) {
+        self.status = if self.password.push(text) {
+            Status::Enter
+        } else {
+            self.password.clear();
+            Status::TooLong
+        };
+    }
+
+    fn reset_compose(&mut self) {
+        if let Some(compose) = self.compose.as_mut() {
+            compose.reset();
+        }
+    }
+
+    fn attempt_auth(&mut self) {
+        if self.password.is_empty()
+            || self.status == Status::TooLong
+            || Instant::now() < self.retry_at
+        {
+            return;
+        }
+        self.reset_compose();
+        let password = std::mem::take(&mut self.password);
+        let auth = self.auth.clone();
+        let sender = self.auth_send.clone();
+        self.status = Status::Checking;
+        if let Err(error) = thread::Builder::new()
+            .name("visor-pam".into())
+            .spawn(move || {
+                let _ = sender.send(auth.authenticate(password));
+            })
+        {
+            eprintln!("visor: start PAM worker. {error}");
+            self.deny();
+        }
+    }
+
+    fn deny(&mut self) {
+        self.retry_at = Instant::now() + RETRY_DELAY;
+        self.status = Status::Denied;
         self.redraw();
     }
 
-    fn key_input(&mut self, keyboard: &wl_keyboard::WlKeyboard, event: KeyEvent, repeated: bool) {
-        if self.confirmed
-            && !self.finished
-            && !self.authenticated
-            && self.status != Status::Checking
-            && self
-                .focus
-                .as_ref()
-                .is_some_and(|(focused, _)| focused == keyboard)
-        {
-            match event.keysym {
-                Keysym::Return | Keysym::KP_Enter => {
-                    if !repeated {
-                        self.attempt_auth();
-                    }
-                }
-                Keysym::Escape => {
-                    self.password.clear();
-                    self.status = Status::Enter;
-                }
-                Keysym::BackSpace => {
-                    self.password.pop();
-                    self.status = Status::Enter;
-                }
-                _ => {
-                    if self.status != Status::TooLong
-                        && let Some(text) = event.utf8.as_deref()
-                        && !text.is_empty()
-                        && !text.chars().any(char::is_control)
-                    {
-                        self.status = if self.password.push(text) {
-                            Status::Enter
-                        } else {
-                            self.password.clear();
-                            Status::TooLong
-                        };
-                    }
-                }
-            }
-            self.redraw();
-        }
-        if let Some(text) = event.utf8 {
-            wipe_text(text);
-        }
-    }
-
-    fn drop_keyboard(&mut self, seat: &wl_seat::WlSeat) {
-        if let Some(index) = self.keyboards.iter().position(|(known, _)| known == seat) {
-            let (_, keyboard) = self.keyboards.swap_remove(index);
-            if self
-                .focus
-                .as_ref()
-                .is_some_and(|(focused, _)| *focused == keyboard)
-            {
-                self.clear_focus();
-            }
-            if keyboard.version() >= 3 {
-                keyboard.release();
-            }
-        }
-    }
-}
-
-struct FrameSize {
-    pixels: (u32, u32),
-    scale: i32,
-    downsampled: bool,
-}
-
-impl FrameSize {
-    fn new((width, height): (u32, u32), scale: i32, has_viewport: bool) -> Result<Self> {
-        let area = u64::from(width) * u64::from(height);
-        ensure!(
-            width > 0 && height > 0 && width <= i32::MAX as u32 && height <= i32::MAX as u32,
-            "unsupported lock surface dimensions"
-        );
-        if area <= MAX_PIXELS {
-            let scale = if area * (scale as u64).pow(2) <= MAX_PIXELS {
-                scale
+    fn take_invalid_panels(&mut self) -> Vec<(gdk::Monitor, Panel)> {
+        let mut removed = Vec::new();
+        let mut index = 0;
+        while index < self.panels.len() {
+            if self.panels[index].0.is_valid() {
+                index += 1;
             } else {
-                1
-            };
-            return Ok(Self {
-                pixels: (width * scale as u32, height * scale as u32),
-                scale,
-                downsampled: false,
-            });
-        }
-
-        ensure!(has_viewport, "large lock surfaces require wp_viewporter");
-        let mut divisor = 2;
-        loop {
-            let pixels = (width.div_ceil(divisor), height.div_ceil(divisor));
-            if u64::from(pixels.0) * u64::from(pixels.1) <= MAX_PIXELS {
-                return Ok(Self {
-                    pixels,
-                    scale: 1,
-                    downsampled: true,
-                });
+                removed.push(self.panels.swap_remove(index));
             }
-            divisor *= 2;
+        }
+        removed
+    }
+
+    fn tick(&mut self) -> bool {
+        if let Some(monitor) = &self.focus
+            && !monitor.is_valid()
+        {
+            self.clear_focus();
+            self.redraw();
+        }
+        if let Ok(image) = self.wallpaper_receive.try_recv() {
+            let (width, height) = image.dimensions();
+            let texture = gdk::MemoryTexture::new(
+                width as i32,
+                height as i32,
+                gdk::MemoryFormat::R8g8b8a8,
+                &glib::Bytes::from_owned(image.into_raw()),
+                width as usize * 4,
+            );
+            for (_, panel) in &self.panels {
+                panel.picture.set_paintable(Some(&texture));
+            }
+            self.wallpaper = Some(texture);
+        }
+        if Instant::now() >= self.next_clock {
+            self.next_clock = Instant::now() + panel::clock_delay();
+            for (_, panel) in &self.panels {
+                panel.update_clock(self.appearance.clock_format);
+            }
+        }
+        if let Ok(success) = self.auth_receive.try_recv()
+            && self.phase == Phase::Confirmed
+            && self.status == Status::Checking
+        {
+            if success {
+                return true;
+            }
+            self.deny();
+        }
+        false
+    }
+}
+
+fn password_compose() -> Option<compose::State> {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .into_iter()
+        .find_map(|key| env::var_os(key).filter(|value| !value.is_empty()));
+    make_compose(locale.as_deref().unwrap_or(OsStr::new("C")))
+}
+
+fn make_compose(locale: &OsStr) -> Option<compose::State> {
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let table =
+        compose::Table::new_from_locale(&context, locale, compose::COMPILE_NO_FLAGS).ok()?;
+    Some(compose::State::new(&table, compose::STATE_NO_FLAGS))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Composition {
+    Plain,
+    Pending,
+    Text(usize),
+    TooLong,
+}
+
+fn composed_text(compose: &mut compose::State, key: gdk::Key, bytes: &mut [u8]) -> Composition {
+    if compose.feed(xkb::Keysym::new(key.into_glib())) == compose::FeedResult::Ignored {
+        return Composition::Pending;
+    }
+    match compose.status() {
+        compose::Status::Nothing => Composition::Plain,
+        compose::Status::Composing => Composition::Pending,
+        compose::Status::Composed => {
+            let length = read_composition(compose, bytes);
+            compose.reset();
+            match usize::try_from(length) {
+                Ok(0) | Err(_) => Composition::Pending,
+                Ok(length) if length < bytes.len() => Composition::Text(length),
+                Ok(_) => Composition::TooLong,
+            }
+        }
+        compose::Status::Cancelled => {
+            compose.reset();
+            Composition::Pending
         }
     }
 }
 
-fn draw_display(
-    pool: &mut SlotPool,
-    panel: &mut Panel,
-    display: &mut Display,
-    (width, height): (u32, u32),
-    prompt: Prompt,
-    wallpaper: Option<&Wallpaper>,
-    qh: &QueueHandle<Locker>,
-) -> Result<()> {
-    let frame = FrameSize::new((width, height), display.scale, display.viewport.is_some())?;
-    let (pixel_width, pixel_height) = frame.pixels;
-    let (buffer, canvas) = pool
-        .create_buffer(
-            pixel_width as i32,
-            pixel_height as i32,
-            (pixel_width * 4) as i32,
-            wl_shm::Format::Xrgb8888,
+#[allow(unsafe_code)]
+fn read_composition(compose: &mut compose::State, bytes: &mut [u8]) -> i32 {
+    // SAFETY: The live compose state is exclusively borrowed. The writable
+    // output slice is valid for the entire call and is wiped by the caller.
+    // xkbcommon reports the required byte length when it truncates output.
+    unsafe {
+        xkb::ffi::compose::xkb_compose_state_get_utf8(
+            compose.get_raw_ptr(),
+            bytes.as_mut_ptr().cast(),
+            bytes.len(),
         )
-        .context("allocate a Visor surface buffer")?;
-    // The shared-memory slot can include alignment padding beyond the frame.
-    let canvas = &mut canvas[..pixel_width as usize * pixel_height as usize * 4];
-    let size = (pixel_width, pixel_height);
-    let color = panel.background();
-    if let Some(wallpaper) = wallpaper
-        && display
-            .background
-            .as_ref()
-            .is_none_or(|background| background.size != size)
-    {
-        display.background = None;
-        let pixels = wallpaper
-            .render(pixel_width, pixel_height, color)
-            .map_err(|error| eprintln!("visor: render wallpaper. {error:#}"))
-            .ok();
-        display.background = Some(Background { size, pixels });
-    }
-    if let Some(pixels) = display
-        .background
-        .as_ref()
-        .and_then(|background| background.pixels.as_ref())
-    {
-        canvas.copy_from_slice(pixels);
-    } else {
-        let [r, g, b, _] = color;
-        let pixel = u32::from_be_bytes([0, r, g, b]).to_ne_bytes();
-        canvas.as_chunks_mut::<4>().0.fill(pixel);
-    }
-    panel.draw(canvas, size, frame.scale as u32, prompt);
-    let surface = display.lock.wl_surface();
-    surface.set_buffer_scale(frame.scale);
-    if let Some(viewport) = &display.viewport {
-        let (width, height) = if frame.downsampled {
-            (width as i32, height as i32)
-        } else {
-            (-1, -1)
-        };
-        viewport.set_destination(width, height);
-    }
-    buffer
-        .attach_to(surface)
-        .context("attach the Visor lock surface")?;
-    surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
-    surface.frame(qh, FrameCallbackData(surface.clone()));
-    surface.commit();
-    display.drawing = true;
-    Ok(())
-}
-
-impl SessionLockHandler for Locker {
-    fn locked(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
-        self.confirmed = true;
-    }
-    fn finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: SessionLock) {
-        self.finished = true;
-        self.confirmed = false;
-        self.password.clear();
-    }
-    fn configure(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        lock: SessionLockSurface,
-        configure: SessionLockSurfaceConfigure,
-        _: u32,
-    ) {
-        if let Some(display) = self
-            .displays
-            .iter_mut()
-            .find(|display| display.lock.wl_surface() == lock.wl_surface())
-        {
-            display.size = Some(configure.new_size);
-            display.drawing = false;
-            display.dirty = true;
-        }
     }
 }
-
-impl OutputHandler for Locker {
-    fn output_state(&mut self) -> &mut OutputState {
-        &mut self.outputs
-    }
-
-    fn new_output(&mut self, _: &Connection, qh: &QueueHandle<Self>, output: wl_output::WlOutput) {
-        if !self.finished {
-            self.add_output(output, qh);
-        }
-    }
-    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
-
-    fn output_destroyed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        output: wl_output::WlOutput,
-    ) {
-        let lost_focus = self.displays.iter().any(|display| {
-            display.output == output
-                && self
-                    .focus
-                    .as_ref()
-                    .is_some_and(|(_, surface)| *surface == *display.lock.wl_surface())
-        });
-        self.displays.retain(|display| display.output != output);
-        if lost_focus {
-            self.clear_focus();
-        }
-    }
-}
-
-impl CompositorHandler for Locker {
-    fn scale_factor_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        surface: &wl_surface::WlSurface,
-        scale: i32,
-    ) {
-        if let Some(display) = self
-            .displays
-            .iter_mut()
-            .find(|display| display.lock.wl_surface() == surface)
-        {
-            display.scale = scale.clamp(1, 4);
-            display.dirty = true;
-        }
-    }
-    fn frame(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        surface: &wl_surface::WlSurface,
-        _: u32,
-    ) {
-        if let Some(display) = self
-            .displays
-            .iter_mut()
-            .find(|display| display.lock.wl_surface() == surface)
-        {
-            display.drawing = false;
-        }
-    }
-    fn transform_changed(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: wl_output::Transform,
-    ) {
-    }
-    fn surface_enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
-    ) {
-    }
-    fn surface_leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_surface::WlSurface,
-        _: &wl_output::WlOutput,
-    ) {
-    }
-}
-
-impl SeatHandler for Locker {
-    fn seat_state(&mut self) -> &mut SeatState {
-        &mut self.seats
-    }
-    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-
-    fn new_capability(
-        &mut self,
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-        seat: wl_seat::WlSeat,
-        cap: Capability,
-    ) {
-        if cap == Capability::Keyboard && !self.keyboards.iter().any(|(known, _)| *known == seat) {
-            match self.seats.get_keyboard_with_repeat(
-                qh,
-                &seat,
-                None,
-                self.loop_handle.clone(),
-                Box::new(|locker, keyboard, event| locker.key_input(keyboard, event, true)),
-            ) {
-                Ok(keyboard) => self.keyboards.push((seat, keyboard)),
-                Err(error) => eprintln!("visor: connect a lock keyboard. {error}"),
-            }
-        }
-    }
-    fn remove_capability(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        seat: wl_seat::WlSeat,
-        cap: Capability,
-    ) {
-        if cap == Capability::Keyboard {
-            self.drop_keyboard(&seat);
-        }
-    }
-    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
-        self.drop_keyboard(&seat);
-    }
-}
-
-impl KeyboardHandler for Locker {
-    fn enter(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        keyboard: &wl_keyboard::WlKeyboard,
-        surface: &wl_surface::WlSurface,
-        _: u32,
-        _: &[u32],
-        _: &[Keysym],
-    ) {
-        if self
-            .displays
-            .iter()
-            .any(|display| display.lock.wl_surface() == surface)
-        {
-            if self
-                .focus
-                .as_ref()
-                .is_some_and(|(focused, _)| focused != keyboard)
-            {
-                self.clear_focus();
-            }
-            self.focus = Some((keyboard.clone(), surface.clone()));
-            self.redraw();
-        }
-    }
-
-    fn leave(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        keyboard: &wl_keyboard::WlKeyboard,
-        surface: &wl_surface::WlSurface,
-        _: u32,
-    ) {
-        if self
-            .focus
-            .as_ref()
-            .is_some_and(|(focused, target)| focused == keyboard && target == surface)
-        {
-            self.clear_focus();
-        }
-    }
-
-    fn press_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        keyboard: &wl_keyboard::WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
-        self.key_input(keyboard, event, false);
-    }
-
-    fn repeat_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        keyboard: &wl_keyboard::WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
-        self.key_input(keyboard, event, true);
-    }
-
-    fn release_key(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        _: &wl_keyboard::WlKeyboard,
-        _: u32,
-        event: KeyEvent,
-    ) {
-        if let Some(text) = event.utf8 {
-            wipe_text(text);
-        }
-    }
-
-    fn update_modifiers(
-        &mut self,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-        keyboard: &wl_keyboard::WlKeyboard,
-        _: u32,
-        modifiers: Modifiers,
-        _: RawModifiers,
-        _: u32,
-    ) {
-        if self
-            .focus
-            .as_ref()
-            .is_some_and(|(focused, _)| focused == keyboard)
-        {
-            self.caps_lock = modifiers.caps_lock;
-            self.redraw();
-        }
-    }
-}
-
-impl ProvidesRegistryState for Locker {
-    fn registry(&mut self) -> &mut RegistryState {
-        &mut self.registry
-    }
-    registry_handlers![OutputState, SeatState];
-}
-
-impl ShmHandler for Locker {
-    fn shm_state(&mut self) -> &mut Shm {
-        &mut self.shm
-    }
-}
-
-delegate_dispatch2!(Locker);
-delegate_registry!(Locker);
-
-delegate_noop!(Locker: ignore WpViewporter);
-delegate_noop!(Locker: ignore WpViewport);
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn native_8k_uses_a_bounded_viewport_buffer() {
-        let native = FrameSize::new((7680, 4320), 1, true).unwrap();
-        assert!(native.downsampled);
-        assert_eq!(native.pixels, (3840, 2160));
-        assert_eq!(native.scale, 1);
-        let scaled = FrameSize::new((3840, 2160), 2, true).unwrap();
-        assert!(!scaled.downsampled);
-        assert_eq!(scaled.pixels, (3840, 2160));
-        assert_eq!(scaled.scale, 1);
+    fn dead_keys_produce_composed_password_text() {
+        let mut compose = make_compose(OsStr::new("en_US.UTF-8")).unwrap();
+        let mut bytes = [0; 8];
+        assert_eq!(
+            composed_text(&mut compose, gdk::Key::dead_acute, &mut bytes),
+            Composition::Pending
+        );
+        assert_eq!(
+            composed_text(&mut compose, gdk::Key::e, &mut bytes),
+            Composition::Text(2)
+        );
+        assert_eq!(std::str::from_utf8(&bytes[..2]).unwrap(), "é");
+        assert_eq!(
+            composed_text(&mut compose, gdk::Key::e, &mut bytes),
+            Composition::Plain
+        );
+    }
+
+    #[test]
+    fn truncated_composition_is_rejected_and_reset() {
+        let mut compose = make_compose(OsStr::new("en_US.UTF-8")).unwrap();
+        let mut bytes = [0; 2];
+        assert_eq!(
+            composed_text(&mut compose, gdk::Key::dead_acute, &mut bytes),
+            Composition::Pending
+        );
+        assert_eq!(
+            composed_text(&mut compose, gdk::Key::e, &mut bytes),
+            Composition::TooLong
+        );
+        assert_eq!(
+            composed_text(&mut compose, gdk::Key::e, &mut bytes),
+            Composition::Plain
+        );
     }
 }

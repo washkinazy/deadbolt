@@ -9,7 +9,8 @@ compositor's repeat settings.
 
 ## Local installation
 
-Build with Rust 1.89 or newer, Just, and Fedora's `libxkbcommon-devel` package.
+Build with Rust 1.89 or newer, Just, GTK 4, and Fedora's
+`gtk4-devel`, `gtk4-layer-shell-devel`, and `libxkbcommon-devel` packages.
 Visor uses Linux-PAM (`libpam.so.0`), Fedora's root-owned
 `/etc/pam.d/system-auth` stack, and installed sans-serif fonts. No separate
 PAM profile is needed.
@@ -23,10 +24,10 @@ just install
 worker keeps running until successful PAM authentication and account
 validation. Repeated and concurrent lock requests can use the same worker.
 Visor connects to the named compositor socket from `WAYLAND_DISPLAY`.
-The worker disables client-side Wayland tracing while it handles keyboard
-input. Large outputs use a bounded buffer scaled to the lock surface through
-`wp_viewporter`. On compositors without that protocol, the maximum unscaled
-lock surface is 24 Mi pixels. Visor does not initiate suspend.
+The worker passes a verified Wayland connection to GTK and requires compositor
+confirmation before reporting readiness. It disables client-side Wayland
+tracing while it handles keyboard input. GTK sizes the lock surfaces to the
+compositor's output configuration. Visor does not initiate suspend.
 
 Visor supplies one password to PAM. Prompts that require additional responses,
 such as password changes or a second manually entered token, are outside
@@ -56,13 +57,14 @@ font = ""
 - `clock_format` accepts `"24h"` and `"12h"`. Both use local time.
 - `wallpaper` defaults to the theme's solid background. Set a PNG or JPEG
   path to fill each display with a center crop.
-- The installed config lists every Nord Dark color under `[colors]`.
-  Use six-digit hex colors there and set `corner_radius` under `[password]`
-  to adjust the password field. Set `theme = "themes/nord.toml"` to import
-  the bundled theme, or point to your own TOML file. A valid import takes
-  precedence over the inline appearance settings for colors and radius.
+- Visor follows the system GTK theme when `theme` is empty and the inline
+  `[colors]` and `[password]` tables are absent. The example config shows
+  how to enable inline Nord Dark colors and adjust the password field’s
+  `corner_radius`. Set `theme = "themes/nord.toml"` to import the bundled
+  theme, or point to your own TOML file. A valid import takes precedence over
+  inline colors and radius.
 - `font` selects an installed font family. Leave it blank for the system
-  sans-serif font.
+  GTK font family.
 
 Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
 `config.toml`. A missing or unreadable wallpaper leaves the solid background.
