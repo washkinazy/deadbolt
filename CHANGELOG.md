@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/washkinazy/visor/compare/v1.2.0...v1.2.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* fetch locked test dependencies before RPM checks ([#18](https://github.com/washkinazy/visor/issues/18)) ([461216d](https://github.com/washkinazy/visor/commit/461216dc4d2dff3d19b8958f6dbc88fa7cab7579))
+
 ## [1.2.0](https://github.com/washkinazy/visor/compare/v1.1.0...v1.2.0) (2026-12-31)
 
 
