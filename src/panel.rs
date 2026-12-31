@@ -135,8 +135,12 @@ impl Panel {
 pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
     let mut css = String::from(
         r"
-        .visor-lock { background-color: @theme_base_color; color: @theme_fg_color; }
-        .visor-card { border-radius: 4px; background-color: @theme_bg_color; padding: 10px 28px 20px; }
+        .visor-lock { background-color: @theme_bg_color; color: @theme_fg_color; }
+        .visor-card {
+            border-radius: 4px;
+            background-color: mix(@theme_bg_color, @theme_fg_color, 0.07);
+            padding: 10px 28px 20px;
+        }
         .visor-time { font-size: 58px; }
         .visor-date { font-size: 17px; opacity: 0.85; }
         .visor-status { font-size: 13px; opacity: 0.85; padding-top: 5px; }
@@ -146,8 +150,8 @@ pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
             padding: 0 10px;
             border: 2px solid alpha(@theme_fg_color, 0.45);
             border-radius: 4px;
-            background-color: @theme_base_color;
-            color: @theme_text_color;
+            background-color: @theme_bg_color;
+            color: @theme_fg_color;
         }
         .visor-password.focused { border-color: @theme_selected_bg_color; }
         .visor-password.error { border-color: @error_color; }
