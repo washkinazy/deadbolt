@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/washkinazy/waytumbler/compare/v0.2.0...v0.3.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* The locker command and RPM are now named waytumbler, and user settings are read from the waytumbler configuration directory.
+
+### Features
+
+* rename Deadbolt to Waytumbler ([#28](https://github.com/washkinazy/waytumbler/issues/28)) ([134176a](https://github.com/washkinazy/waytumbler/commit/134176ab11b7dc74593f13205e8f70e4b203c548))
+
 ## [0.2.0](https://github.com/washkinazy/deadbolt/compare/v0.1.4...v0.2.0) (2027-01-01)
 
 
