@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/washkinazy/waytumbler/compare/v0.5.0...v0.5.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* remove lock screen panel backgrounds ([#34](https://github.com/washkinazy/waytumbler/issues/34)) ([697dbbc](https://github.com/washkinazy/waytumbler/commit/697dbbc0edcf0388124d6f0817476f68fc0affeb))
+
 ## [0.5.0](https://github.com/washkinazy/waytumbler/compare/v0.4.0...v0.5.0) (2027-01-01)
 
 
