@@ -2,7 +2,7 @@
 
 Name:           deadbolt
 # x-release-please-start-version
-Version:        1.2.1
+Version:        0.1.2
 # x-release-please-end
 Release:        1%{?dist}
 Summary:        PAM-authenticated Wayland session locker
