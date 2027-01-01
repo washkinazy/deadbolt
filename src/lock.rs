@@ -68,10 +68,11 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
 
     let appearance = Appearance::load();
     let (wallpaper_send, wallpaper_receive) = mpsc::channel();
+    let wallpaper_dim = appearance.wallpaper_dim;
     if let Some(path) = appearance.wallpaper.clone()
         && let Err(error) = thread::Builder::new()
             .name("waytumbler-wallpaper".into())
-            .spawn(move || match wallpaper::load(&path) {
+            .spawn(move || match wallpaper::load(&path, wallpaper_dim) {
                 Ok(image) => {
                     let _ = wallpaper_send.send(image);
                 }

@@ -24,6 +24,7 @@ location is `~/.config/waytumbler/config.toml`. Set an absolute
 placement = "center"
 clock_format = "24h"
 wallpaper = ""
+wallpaper_dim = 0
 ```
 
 - Set `placement` to `"top"`, `"center"`, or `"bottom"` to move the clock,
@@ -31,6 +32,8 @@ wallpaper = ""
 - Set `clock_format` to `"24h"` or `"12h"`. Both use local time.
 - Set `wallpaper` to a PNG or JPEG file for a center-cropped background.
   An empty or unreadable wallpaper uses the theme’s solid background.
+- Set `wallpaper_dim` to a percentage from `0` to `100`. The default is `0`.
+  For a subtle dim, try `20`.
 
 Wallpaper paths accept absolute paths, `~/`, and paths relative to
 `config.toml`. The GTK 4 theme supplies the widget styling and font. Waytumbler
