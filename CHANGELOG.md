@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/washkinazy/deadbolt/compare/v0.1.3...v0.1.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* close inherited stderr in the lock worker ([#24](https://github.com/washkinazy/deadbolt/issues/24)) ([bb79823](https://github.com/washkinazy/deadbolt/commit/bb798233360a555da121258ab349b9267786ebbb))
+
 ## [0.1.3](https://github.com/washkinazy/deadbolt/compare/v0.1.2...v0.1.3) (2027-01-01)
 
 
