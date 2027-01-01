@@ -22,14 +22,23 @@ location is `~/.config/waytumbler/config.toml`. Set an absolute
 
 ```toml
 placement = "center"
+clock_placement = "top"
 clock_format = "24h"
+# clock_font_size = 36
+# password_font_size = 16
 wallpaper = ""
 wallpaper_dim = 0
 ```
 
-- Set `placement` to `"top"`, `"center"`, or `"bottom"` to move the clock,
-  date, and password field together.
+- Set `placement` to `"top"`, `"center"`, or `"bottom"` to place the password
+  field. The default is `"center"`.
+- Set `clock_placement` to `"top"`, `"center"`, or `"bottom"` to place the
+  clock and date independently. The default is the upper third of the screen.
+  When both settings select the same area, the clock sits above the password field.
 - Set `clock_format` to `"24h"` or `"12h"`. Both use local time.
+- Set `clock_font_size` and `password_font_size` independently in points
+  (up to `144`). The date scales with the clock. Leave either setting unset
+  or set it to `0` to use the GTK theme's size. The theme supplies the font family.
 - Set `wallpaper` to a PNG or JPEG file for a center-cropped background.
   An empty or unreadable wallpaper uses the theme’s solid background.
 - Set `wallpaper_dim` to a percentage from `0` to `100`. The default is `0`.

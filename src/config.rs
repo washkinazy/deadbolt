@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const DEFAULT_CLOCK_PLACEMENT: Placement = Placement::Top;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -26,18 +27,37 @@ pub(crate) enum ClockFormat {
     TwentyFour,
 }
 
-#[derive(Default)]
 pub(crate) struct Appearance {
     pub(crate) placement: Placement,
+    pub(crate) clock_placement: Placement,
+    pub(crate) clock_font_size: Option<u16>,
+    pub(crate) password_font_size: Option<u16>,
     pub(crate) clock_format: ClockFormat,
     pub(crate) wallpaper: Option<PathBuf>,
     pub(crate) wallpaper_dim: i64,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            placement: Placement::Center,
+            clock_placement: DEFAULT_CLOCK_PLACEMENT,
+            clock_font_size: None,
+            password_font_size: None,
+            clock_format: ClockFormat::default(),
+            wallpaper: None,
+            wallpaper_dim: 0,
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct ConfigFile {
     placement: Placement,
+    clock_placement: Option<Placement>,
+    clock_font_size: Option<u16>,
+    password_font_size: Option<u16>,
     clock_format: ClockFormat,
     wallpaper: String,
     wallpaper_dim: i64,
@@ -62,6 +82,9 @@ impl Appearance {
         let config = read_config(&config_dir.join("config.toml")).unwrap_or_default();
         Self {
             placement: config.placement,
+            clock_placement: config.clock_placement.unwrap_or(DEFAULT_CLOCK_PLACEMENT),
+            clock_font_size: config.clock_font_size,
+            password_font_size: config.password_font_size,
             clock_format: config.clock_format,
             wallpaper: resolve_path(&config.wallpaper, config_dir, home),
             wallpaper_dim: config.wallpaper_dim,
@@ -123,6 +146,9 @@ mod tests {
         let configured = Appearance::load_from(config_dir, None);
         let default = Appearance::default();
         assert_eq!(configured.placement, default.placement);
+        assert_eq!(configured.clock_placement, Placement::Top);
+        assert_eq!(configured.clock_font_size, None);
+        assert_eq!(configured.password_font_size, None);
         assert_eq!(configured.clock_format, default.clock_format);
         assert_eq!(configured.wallpaper, None);
         assert_eq!(configured.wallpaper_dim, 0);
@@ -152,6 +178,7 @@ corner_radius = 6
 
         let configured = Appearance::load_from(config_dir, Some(&home));
         assert_eq!(configured.placement, Placement::Bottom);
+        assert_eq!(configured.clock_placement, Placement::Top);
         assert_eq!(configured.clock_format, ClockFormat::Twelve);
         assert_eq!(configured.wallpaper_dim, 20);
         assert_eq!(
@@ -159,9 +186,20 @@ corner_radius = 6
             Some(home.join("Pictures/wallpaper.png"))
         );
 
-        fs::write(&config_file, contents.replace("~/Pictures/", "pictures/")).unwrap();
+        let updated = contents
+            .replace("~/Pictures/", "pictures/")
+            .replace(
+                "clock_format",
+                "clock_placement = \"center\"\nclock_font_size = 36\npassword_font_size = 16\nclock_format",
+            );
+        fs::write(&config_file, updated).unwrap();
+        let configured = Appearance::load_from(config_dir, Some(&home));
+        assert_eq!(configured.placement, Placement::Bottom);
+        assert_eq!(configured.clock_placement, Placement::Center);
+        assert_eq!(configured.clock_font_size, Some(36));
+        assert_eq!(configured.password_font_size, Some(16));
         assert_eq!(
-            Appearance::load_from(config_dir, Some(&home)).wallpaper,
+            configured.wallpaper,
             Some(config_dir.join("pictures/wallpaper.png"))
         );
     }

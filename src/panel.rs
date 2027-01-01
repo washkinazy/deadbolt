@@ -1,4 +1,7 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    fmt::Write,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use gtk::{gdk, prelude::*};
 use jiff::ZonedDateTime;
@@ -49,28 +52,14 @@ impl Panel {
             .build();
         root.add_overlay(&picture);
 
-        let frame = gtk::Frame::new(None);
-        frame.add_css_class("view");
-        frame.set_halign(gtk::Align::Center);
-        frame.set_valign(match appearance.placement {
-            Placement::Top => gtk::Align::Start,
-            Placement::Center => gtk::Align::Center,
-            Placement::Bottom => gtk::Align::End,
-        });
-        frame.set_margin_top(24);
-        frame.set_margin_bottom(24);
-        frame.set_margin_start(16);
-        frame.set_margin_end(16);
-
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        content.set_margin_top(12);
-        content.set_margin_bottom(12);
-        content.set_margin_start(12);
-        content.set_margin_end(12);
-
         let time = gtk::Label::new(None);
         time.add_css_class("title-1");
+        time.add_css_class("waytumbler-time");
         let date = gtk::Label::new(None);
+        date.add_css_class("waytumbler-date");
+        let clock = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        clock.append(&time);
+        clock.append(&date);
         let status = gtk::Label::new(None);
         status.add_css_class("dim-label");
         status.set_width_chars(29);
@@ -83,18 +72,29 @@ impl Panel {
             .can_target(false)
             .placeholder_text("Password")
             .width_chars(19)
+            .xalign(0.5)
             .build();
+        field.add_css_class("waytumbler-entry");
         field.update_state(&[gtk::accessible::State::Hidden(true)]);
         let password = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         password.update_property(&[gtk::accessible::Property::Label("Password")]);
         field.set_hexpand(true);
         password.append(&field);
-        content.append(&time);
-        content.append(&date);
-        content.append(&password);
-        content.append(&status);
-        frame.set_child(Some(&content));
-        root.add_overlay(&frame);
+        let unlock = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        // Match the status area's height above the entry to keep it centered.
+        let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let group = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+        group.add_widget(&spacer);
+        group.add_widget(&status);
+        unlock.append(&spacer);
+        unlock.append(&password);
+        unlock.append(&status);
+
+        let clock = themed_panel(&clock);
+        let unlock = themed_panel(&unlock);
+        root.add_overlay(&clock);
+        root.add_overlay(&unlock);
+        position_panels(&root, &clock, &unlock, appearance);
         window.set_child(Some(&root));
         GtkWindowExt::set_focus(&window, Some(&field));
 
@@ -141,6 +141,132 @@ impl Panel {
     }
 }
 
+const PANEL_MARGIN: i32 = 16;
+const PANEL_GAP: i32 = 12;
+
+pub fn install_font_sizes(display: &gdk::Display, appearance: &Appearance) {
+    let mut css = String::new();
+    if let Some(points) = appearance.clock_font_size.filter(|&size| size > 0) {
+        let points = points.min(144);
+        let date_points = f32::from(points) * 0.6;
+        let _ = write!(
+            css,
+            ".waytumbler-time {{ font-size: {points}pt; }}\n.waytumbler-date {{ font-size: {date_points}pt; }}\n"
+        );
+    }
+    if let Some(points) = appearance.password_font_size.filter(|&size| size > 0) {
+        let points = points.min(144);
+        let _ = writeln!(
+            css,
+            ".waytumbler-entry, .waytumbler-entry text {{ font-size: {points}pt; }}"
+        );
+    }
+    if css.is_empty() {
+        return;
+    }
+    let provider = gtk::CssProvider::new();
+    provider.load_from_data(&css);
+    gtk::style_context_add_provider_for_display(
+        display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
+fn position_panels(
+    overlay: &gtk::Overlay,
+    clock: &gtk::Frame,
+    unlock: &gtk::Frame,
+    appearance: &Appearance,
+) {
+    let clock = clock.downgrade();
+    let unlock = unlock.downgrade();
+    let clock_placement = appearance.clock_placement;
+    let password_placement = appearance.placement;
+    overlay.connect_get_child_position(move |overlay, child| {
+        let clock = clock.upgrade()?;
+        let unlock = unlock.upgrade()?;
+        let is_clock = child == clock.upcast_ref::<gtk::Widget>();
+        if !is_clock && child != unlock.upcast_ref::<gtk::Widget>() {
+            return None;
+        }
+
+        let width = overlay.width();
+        let height = overlay.height();
+        let available_width = (width - 2 * PANEL_MARGIN).max(1);
+        let measure = |frame: &gtk::Frame| {
+            let width = frame.measure(gtk::Orientation::Horizontal, -1).1;
+            let width = width.min(available_width);
+            let height = frame.measure(gtk::Orientation::Vertical, width).1;
+            (width, height)
+        };
+        let (clock_width, clock_height) = measure(&clock);
+        let (password_width, password_height) = measure(&unlock);
+        let password_height = password_height.min(height);
+        let clock_height = clock_height.min(height - password_height);
+        let (clock_y, password_y) = panel_positions(
+            height,
+            clock_height,
+            password_height,
+            clock_placement,
+            password_placement,
+        );
+        let (width_request, height_request, y) = if is_clock {
+            (clock_width, clock_height, clock_y)
+        } else {
+            (password_width, password_height, password_y)
+        };
+        Some(gdk::Rectangle::new(
+            (width - width_request) / 2,
+            y,
+            width_request,
+            height_request,
+        ))
+    });
+}
+
+fn panel_positions(
+    height: i32,
+    clock_height: i32,
+    password_height: i32,
+    clock_placement: Placement,
+    password_placement: Placement,
+) -> (i32, i32) {
+    let anchor = |placement| {
+        let percent = match placement {
+            Placement::Top => 28,
+            Placement::Center => 50,
+            Placement::Bottom => 72,
+        };
+        height * percent / 100
+    };
+    let clock_anchor = anchor(clock_placement);
+    let password_anchor = anchor(password_placement);
+    let mut clock_y = (clock_anchor - clock_height / 2).clamp(0, height - clock_height);
+    let mut password_y = (password_anchor - password_height / 2).clamp(0, height - password_height);
+    let gap = PANEL_GAP.min(height - clock_height - password_height);
+    if clock_anchor <= password_anchor {
+        clock_y = clock_y.min((password_y - clock_height - gap).max(0));
+        password_y = password_y.max(clock_y + clock_height + gap);
+    } else {
+        clock_y = clock_y.max((password_y + password_height + gap).min(height - clock_height));
+        password_y = password_y.min(clock_y - password_height - gap);
+    }
+    (clock_y, password_y)
+}
+
+fn themed_panel(content: &impl IsA<gtk::Widget>) -> gtk::Frame {
+    let frame = gtk::Frame::new(None);
+    frame.add_css_class("view");
+    frame.set_overflow(gtk::Overflow::Hidden);
+    content.set_margin_top(12);
+    content.set_margin_bottom(12);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    frame.set_child(Some(content));
+    frame
+}
+
 #[allow(deprecated, reason = "GTK has no replacement for named color lookup")]
 fn window_background(window: &gtk::Window) -> gdk::RGBA {
     let style = window.style_context();
@@ -173,6 +299,29 @@ pub fn clock_delay() -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_the_clock_above_a_centered_password_by_default() {
+        assert_eq!(
+            panel_positions(720, 70, 94, Placement::Top, Placement::Center),
+            (166, 313)
+        );
+    }
+
+    #[test]
+    fn keeps_panels_in_bounds_and_separate_when_their_positions_collide() {
+        for clock in [Placement::Top, Placement::Center, Placement::Bottom] {
+            for password in [Placement::Top, Placement::Center, Placement::Bottom] {
+                let (clock_y, password_y) = panel_positions(300, 140, 150, clock, password);
+                assert!(clock_y >= 0 && clock_y + 140 <= 300);
+                assert!(password_y >= 0 && password_y + 150 <= 300);
+                assert!(clock_y + 140 <= password_y || password_y + 150 <= clock_y);
+                if clock == password {
+                    assert!(clock_y < password_y);
+                }
+            }
+        }
+    }
 
     #[test]
     fn formats_time_and_date_from_the_same_instant() {

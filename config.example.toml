@@ -1,6 +1,11 @@
-# The clock, date, and password field move together.
+# Place the password field and the clock/date independently.
 placement = "center" # top, center, bottom
+clock_placement = "top" # top, center, bottom
 clock_format = "24h" # 24h, 12h
+
+# Optional font sizes in points. The GTK theme still supplies the font family.
+# clock_font_size = 36 # the date scales with the clock
+# password_font_size = 16
 
 # Use an absolute path, ~/path, or a path relative to this file.
 wallpaper = ""
