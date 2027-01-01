@@ -1,12 +1,12 @@
-# Deadbolt
+# Waytumbler
 
-Deadbolt is a Wayland screen locker for Fedora and Niri that follows your GTK 4
+Waytumbler is a Wayland screen locker for Fedora and Niri that follows your GTK 4
 theme.
 
 ## Lock the screen
 
-Run `deadbolt lock` from your Niri session or configure your idle manager to
-call it. Deadbolt covers every display, including displays connected while
+Run `waytumbler lock` from your Niri session or configure your idle manager to
+call it. Waytumbler covers every display, including displays connected while
 locked. Enter your Unix account password to unlock. Backspace removes the
 last character and Escape clears the password field.
 
@@ -16,8 +16,8 @@ stays up until PAM authenticates your password and validates your account.
 
 ## Appearance
 
-Deadbolt reads `deadbolt/config.toml` under your config root. The default
-location is `~/.config/deadbolt/config.toml`. Set an absolute
+Waytumbler reads `waytumbler/config.toml` under your config root. The default
+location is `~/.config/waytumbler/config.toml`. Set an absolute
 `XDG_CONFIG_HOME` to use a different root. Changes take effect on the next lock.
 
 ```toml
@@ -33,21 +33,21 @@ wallpaper = ""
   An empty or unreadable wallpaper uses the theme’s solid background.
 
 Wallpaper paths accept absolute paths, `~/`, and paths relative to
-`config.toml`. The GTK 4 theme supplies the widget styling and font. Deadbolt
+`config.toml`. The GTK 4 theme supplies the widget styling and font. Waytumbler
 ignores legacy `theme`, `font`, `[colors]`, and `[password]` settings.
 
 ## Install from Fedora COPR
 
-On Fedora 45 or Rawhide, enable the shared repository and install Deadbolt.
+On Fedora 45 or Rawhide, enable the shared repository and install Waytumbler.
 
 ```sh
 sudo dnf copr enable washkinazy/wayland-utils
-sudo dnf install deadbolt
+sudo dnf install waytumbler
 ```
 
-The RPM installs `/usr/bin/deadbolt`. Use that path for any idle-manager
+The RPM installs `/usr/bin/waytumbler`. Use that path for any idle-manager
 command that explicitly points to the system package. The example config is
-`/usr/share/deadbolt/config.example.toml`. See
+`/usr/share/waytumbler/config.example.toml`. See
 [COPR publishing](packaging/COPR.md) for release and retry details.
 
 ## Local development with Podman
@@ -64,21 +64,22 @@ just build
 The recipes reuse image layers, Cargo downloads, and compilation outputs under
 `target/podman/`. The compiled locker runs on the host. It uses the GTK 4,
 GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries and Fedora’s
-`/etc/pam.d/system-auth` stack. Deadbolt accepts one password per unlock attempt.
+`/etc/pam.d/system-auth` stack. Waytumbler accepts one password per unlock attempt.
 
 ## Local installation
 
 `just install` builds the release in Podman and installs it to
-`~/.local/bin/deadbolt`. It creates a config file when one is missing.
+`~/.local/bin/waytumbler`. It creates a config file when one is missing.
 
 ```sh
 just install
-~/.local/bin/deadbolt lock
+~/.local/bin/waytumbler lock
 ```
 
 Run `just uninstall` after unlocking to remove the local binary and keep
 your settings.
 
-If you previously used Visor, move the `visor` settings directory to
-`deadbolt` under your config root before installing. Update your idle
-manager or lock shortcuts to call `deadbolt lock`.
+When migrating from Deadbolt, copy the `deadbolt` settings directory to
+`waytumbler` under your config root. After installing Waytumbler, update your
+idle manager and lock shortcuts to call `waytumbler lock`. Test the new
+command before removing the old package.

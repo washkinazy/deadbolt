@@ -1,6 +1,6 @@
-# Working on Deadbolt
+# Working on Waytumbler
 
-Deadbolt is a Rust and GTK 4 Wayland screen locker. Target Fedora 45 and
+Waytumbler is a Rust and GTK 4 Wayland screen locker. Target Fedora 45 and
 Rawhide with standalone Niri. Read [README.md](README.md) for the current
 user commands and install paths.
 

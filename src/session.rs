@@ -33,7 +33,7 @@ impl Session {
     pub fn current() -> Result<Self> {
         ensure!(
             env::var_os("WAYLAND_SOCKET").is_none(),
-            "Deadbolt requires a named Wayland socket (WAYLAND_DISPLAY)"
+            "Waytumbler requires a named Wayland socket (WAYLAND_DISPLAY)"
         );
         Self::named()
     }
@@ -44,10 +44,10 @@ impl Session {
             .ok()
             .and_then(|fd| fd.parse::<i32>().ok())
             .filter(|&fd| fd >= 3)
-            .context("the Deadbolt worker requires a verified Wayland descriptor")?;
+            .context("the Waytumbler worker requires a verified Wayland descriptor")?;
         let session = Self::named()?;
-        let identity = env::var("DEADBOLT_SOCKET_IDENTITY")
-            .context("the Deadbolt worker requires the requesting compositor identity")?;
+        let identity = env::var("WAYTUMBLER_SOCKET_IDENTITY")
+            .context("the Waytumbler worker requires the requesting compositor identity")?;
         session.display.verify_identity(&identity)?;
         // SAFETY: The worker is single threaded before GTK starts. A
         // successful fcntl establishes the fd is open, and we neither close
@@ -74,7 +74,7 @@ impl Session {
                 && metadata.is_dir()
                 && metadata.uid() == getuid().as_raw()
                 && metadata.mode() & 0o077 == 0,
-            "Deadbolt requires a private XDG_RUNTIME_DIR owned by the current user"
+            "Waytumbler requires a private XDG_RUNTIME_DIR owned by the current user"
         );
         let name = env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
         let path = runtime.join(name);
@@ -85,7 +85,7 @@ impl Session {
         let mut hash = DefaultHasher::new();
         display.identity.hash(&mut hash);
         Ok(Self {
-            base: runtime.join(format!("deadbolt-{:016x}", hash.finish())),
+            base: runtime.join(format!("waytumbler-{:016x}", hash.finish())),
             display,
         })
     }
@@ -97,7 +97,7 @@ impl Session {
             .truncate(false)
             .mode(0o600)
             .open(self.base.with_extension("lock"))
-            .context("open the Deadbolt instance lock")?;
+            .context("open the Waytumbler instance lock")?;
         match lock.try_lock() {
             Ok(()) => Ok(Some(Claim {
                 _lock: lock,
@@ -105,7 +105,7 @@ impl Session {
                 display: self.display.clone(),
             })),
             Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error).context("claim the Deadbolt instance"),
+            Err(TryLockError::Error(error)) => Err(error).context("claim the Waytumbler instance"),
         }
     }
 
@@ -132,12 +132,15 @@ impl Session {
                 return self.display.verify();
             }
             if let Some(status) = child.try_wait()? {
-                ensure!(status.success(), "the Deadbolt worker exited with {status}");
+                ensure!(
+                    status.success(),
+                    "the Waytumbler worker exited with {status}"
+                );
             }
             // The compositor confirmation socket does not exist while the lock is pending.
             thread::sleep(Duration::from_millis(25));
         }
-        bail!("the compositor did not confirm the Deadbolt lock in time")
+        bail!("the compositor did not confirm the Waytumbler lock in time")
     }
     #[allow(unsafe_code)]
     pub fn spawn_worker(&self, command: &mut Command) -> Result<Child> {
@@ -149,7 +152,7 @@ impl Session {
         ensure!(fd >= 3, "unexpected Wayland socket descriptor");
         command
             .env("WAYLAND_SOCKET", fd.to_string())
-            .env("DEADBOLT_SOCKET_IDENTITY", self.display.identity_text());
+            .env("WAYTUMBLER_SOCKET_IDENTITY", self.display.identity_text());
         // SAFETY: The stream remains owned until spawn returns. fcntl is
         // async-signal-safe and changes only this descriptor in the child.
         unsafe {
@@ -160,7 +163,7 @@ impl Session {
                 Ok(())
             });
         }
-        command.spawn().context("start the Deadbolt worker")
+        command.spawn().context("start the Waytumbler worker")
     }
 }
 
@@ -237,7 +240,7 @@ impl Claim {
     pub fn confirmed(&self) -> Result<ReadySocket> {
         remove_socket(&self.path)?;
         let listener =
-            UnixListener::bind(&self.path).context("publish Deadbolt lock confirmation")?;
+            UnixListener::bind(&self.path).context("publish Waytumbler lock confirmation")?;
         let socket = ReadySocket {
             listener,
             path: self.path.clone(),
@@ -269,7 +272,7 @@ fn confirmed(path: &Path, deadline: Instant) -> Result<bool> {
         {
             return Ok(false);
         }
-        Err(error) => return Err(error).context("connect to the Deadbolt confirmation socket"),
+        Err(error) => return Err(error).context("connect to the Waytumbler confirmation socket"),
     };
     let timeout = deadline.saturating_duration_since(Instant::now());
     if timeout.is_zero() {
@@ -279,7 +282,7 @@ fn confirmed(path: &Path, deadline: Instant) -> Result<bool> {
     let mut reply = [0];
     match stream.read_exact(&mut reply) {
         Ok(()) => {
-            ensure!(reply == [READY], "invalid Deadbolt lock confirmation");
+            ensure!(reply == [READY], "invalid Waytumbler lock confirmation");
             Ok(true)
         }
         Err(error)
@@ -290,7 +293,7 @@ fn confirmed(path: &Path, deadline: Instant) -> Result<bool> {
         {
             Ok(false)
         }
-        Err(error) => Err(error).context("wait for Deadbolt lock confirmation"),
+        Err(error) => Err(error).context("wait for Waytumbler lock confirmation"),
     }
 }
 
@@ -299,12 +302,12 @@ fn remove_socket(path: &Path) -> Result<()> {
         Ok(metadata) => {
             ensure!(
                 metadata.file_type().is_socket(),
-                "the Deadbolt socket path is already in use"
+                "the Waytumbler socket path is already in use"
             );
-            fs::remove_file(path).context("remove the stale Deadbolt socket")
+            fs::remove_file(path).context("remove the stale Waytumbler socket")
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).context("inspect the Deadbolt socket"),
+        Err(error) => Err(error).context("inspect the Waytumbler socket"),
     }
 }
 

@@ -7,8 +7,8 @@ build: (_cargo "build" "--release" "--locked")
 install: build
     set -eu; \
     case "${XDG_CONFIG_HOME:-}" in \
-        /*) config_dir="$XDG_CONFIG_HOME/deadbolt" ;; \
-        *) config_dir="$HOME/.config/deadbolt" ;; \
+        /*) config_dir="$XDG_CONFIG_HOME/waytumbler" ;; \
+        *) config_dir="$HOME/.config/waytumbler" ;; \
     esac; \
     seed_config() { \
         if [ ! -e "$2" ] && [ ! -L "$2" ]; then \
@@ -17,10 +17,10 @@ install: build
     }; \
     mkdir -p -- "$config_dir"; \
     seed_config config.example.toml "$config_dir/config.toml"
-    install -Dm755 "{{build_dir}}/release/deadbolt" "$HOME/.local/bin/deadbolt"
+    install -Dm755 "{{build_dir}}/release/waytumbler" "$HOME/.local/bin/waytumbler"
 
 uninstall:
-    rm -f -- "$HOME/.local/bin/deadbolt"
+    rm -f -- "$HOME/.local/bin/waytumbler"
 
 check: (_cargo "check" "--all-targets" "--locked")
 
@@ -36,7 +36,7 @@ _cargo *args:
     fi
     cache_dir="$PWD/target/podman"
     mkdir -p "$cache_dir/cargo" "$cache_dir/build"
-    image=$(podman build --layers --quiet --tag localhost/deadbolt-dev:fedora45 .)
+    image=$(podman build --layers --quiet --tag localhost/waytumbler-dev:fedora45 .)
     exec podman run --rm --userns=keep-id \
         --volume "$PWD:/workspace:ro,z" \
         --volume "$cache_dir/cargo:/cargo:rw,z" \

@@ -1,11 +1,11 @@
-# Deadbolt on Fedora COPR
+# Waytumbler on Fedora COPR
 
-Deadbolt builds for Fedora 45 and Rawhide on x86-64 in
+Waytumbler builds for Fedora 45 and Rawhide on x86-64 in
 [washkinazy/wayland-utils](https://copr.fedorainfracloud.org/coprs/washkinazy/wayland-utils/).
 
 ```sh
 sudo dnf copr enable washkinazy/wayland-utils
-sudo dnf install deadbolt
+sudo dnf install waytumbler
 ```
 
 Release Please updates the version files and changelog. When it publishes a

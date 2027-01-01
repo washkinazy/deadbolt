@@ -1,14 +1,14 @@
 %global debug_package %{nil}
 
-Name:           deadbolt
+Name:           waytumbler
 # x-release-please-start-version
 Version:        0.2.0
 # x-release-please-end
 Release:        1%{?dist}
 Summary:        PAM-authenticated Wayland session locker
 License:        MIT
-URL:            https://github.com/washkinazy/deadbolt
-Source0:        https://github.com/washkinazy/deadbolt/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
+URL:            https://github.com/washkinazy/waytumbler
+Source0:        https://github.com/washkinazy/waytumbler/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 
 BuildRequires:  rust >= 1.89
 BuildRequires:  cargo
@@ -20,10 +20,9 @@ BuildRequires:  libxkbcommon-devel
 BuildRequires:  pam-devel
 Requires:       authselect-libs
 Requires:       tzdata
-Obsoletes:      visor < 1.2.2
 
 %description
-Deadbolt is a GTK 4 Wayland session locker with PAM authentication.
+Waytumbler is a GTK 4 Wayland session locker with PAM authentication.
 
 %prep
 %autosetup

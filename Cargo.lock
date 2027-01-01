@@ -972,7 +972,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d4a1f349e2ec5ca1ec3dcaa1baae4dac542a45b9d7ea1778f88ab1ed96e48c9"
 
 [[package]]
-name = "deadbolt"
+name = "waytumbler"
 version = "0.2.0"
 dependencies = [
  "anyhow",

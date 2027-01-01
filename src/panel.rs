@@ -27,7 +27,7 @@ impl Panel {
         let window = gtk::Window::builder()
             .decorated(false)
             .deletable(false)
-            .title("Deadbolt")
+            .title("Waytumbler")
             .build();
         window.connect_close_request(|_| gtk::glib::Propagation::Stop);
         let root = gtk::Overlay::new();
