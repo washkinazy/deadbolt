@@ -1,11 +1,60 @@
 # Deadbolt
 
-Deadbolt is a local Wayland screen locker for Fedora and Niri. It creates a lock
-surface on every output and keeps the lock active as displays are added or
-removed. Enter your Unix account password to unlock. Backspace removes the
-last character, and Escape clears the field. The outlined field shows a caret on
-the output that has keyboard focus. Typing and Backspace follow the
-compositor's repeat settings.
+Deadbolt is a Wayland screen locker for Fedora and Niri that follows your GTK 4
+theme by default.
+
+## Lock the screen
+
+Run `deadbolt lock` from your Niri session or configure your idle manager to
+call it. Deadbolt covers every display, including displays connected while
+locked. Enter your Unix account password to unlock. Backspace removes the
+last character and Escape clears the password field.
+
+The command returns success after Niri confirms the lock. An idle manager such
+as Vigil can use that result before suspending the system. The lock screen
+stays up until PAM authenticates your password and validates your account.
+
+## Appearance
+
+Deadbolt reads `deadbolt/config.toml` under your config root. The default
+location is `~/.config/deadbolt/config.toml`. Set an absolute
+`XDG_CONFIG_HOME` to use a different root. Changes take effect on the next lock.
+
+```toml
+placement = "center"
+clock_format = "24h"
+wallpaper = ""
+theme = ""
+font = ""
+```
+
+- Set `placement` to `"top"`, `"center"`, or `"bottom"` to move the clock,
+  date, and password field together.
+- Set `clock_format` to `"24h"` or `"12h"`. Both use local time.
+- Set `wallpaper` to a PNG or JPEG file for a center-cropped background.
+  An empty or unreadable wallpaper uses the theme’s solid background.
+- Set `theme` to a TOML file to import a palette and password field radius.
+  An empty value uses GTK colors by default. See the
+  [example config](config.example.toml) for inline colors and password styling.
+  A valid theme import takes precedence over those settings.
+- Set `font` to an installed font family, or leave it blank to use the GTK font.
+
+Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
+`config.toml`.
+
+## Install from Fedora COPR
+
+On Fedora 45 or Rawhide, enable the shared repository and install Deadbolt.
+
+```sh
+sudo dnf copr enable washkinazy/wayland-utils
+sudo dnf install deadbolt
+```
+
+The RPM installs `/usr/bin/deadbolt`. Use that path for any idle-manager
+command that explicitly points to the system package. Example settings and a
+Nord theme are under `/usr/share/deadbolt/`. See
+[COPR publishing](packaging/COPR.md) for release and retry details.
 
 ## Local development with Podman
 
@@ -18,85 +67,25 @@ just test
 just build
 ```
 
-The recipes reuse the image layers and keep Cargo downloads and build outputs
-in `target/podman/`.
+The recipes reuse image layers, Cargo downloads, and compilation outputs under
+`target/podman/`. The compiled locker runs on the host. It uses the GTK 4,
+GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries and Fedora’s
+`/etc/pam.d/system-auth` stack. Deadbolt accepts one password per unlock attempt.
 
 ## Local installation
 
 `just install` builds the release in Podman and installs it to
-`~/.local/bin/deadbolt`. Deadbolt runs on the host and uses the GTK 4,
-GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries, Fedora's root-owned
-`/etc/pam.d/system-auth` stack, and installed sans-serif fonts.
+`~/.local/bin/deadbolt`. It seeds missing settings and the Nord theme in the
+Deadbolt config directory.
 
 ```sh
 just install
 ~/.local/bin/deadbolt lock
 ```
 
-`deadbolt lock` returns success after Niri confirms the session is locked. The
-worker keeps running until successful PAM authentication and account
-validation. Repeated and concurrent lock requests can use the same worker.
-Deadbolt connects to the named compositor socket from `WAYLAND_DISPLAY`.
-The worker passes a verified Wayland connection to GTK and requires compositor
-confirmation before reporting readiness. It disables client-side Wayland
-tracing while it handles keyboard input. GTK sizes the lock surfaces to the
-compositor's output configuration. Deadbolt does not initiate suspend.
-
-Deadbolt supplies one password to PAM. Prompts that require additional responses,
-such as password changes or a second manually entered token, are outside
-the prototype's input flow. Deadbolt relies on the compositor for fail-closed
-behavior if the worker exits unexpectedly.
-
-Run `just uninstall` after unlocking to remove the local binary.
+Run `just uninstall` after unlocking to remove the local binary and keep
+your settings.
 
 If you previously used Visor, move the `visor` settings directory to
 `deadbolt` under your config root before installing. Update your idle
 manager or lock shortcuts to call `deadbolt lock`.
-
-## Appearance
-
-`just install` creates `~/.config/deadbolt/config.toml` and
-`~/.config/deadbolt/themes/nord.toml` if they are missing. If
-`XDG_CONFIG_HOME` is an absolute path, Deadbolt uses that directory in place
-of `~/.config`. Reinstalling preserves your settings, and `just uninstall`
-keeps them. The next lock reads the config again.
-
-```toml
-placement = "center"
-clock_format = "24h"
-wallpaper = ""
-theme = ""
-font = ""
-```
-
-- `placement` moves the clock, date, and password field together. Use
-  `"top"`, `"center"`, or `"bottom"`.
-- `clock_format` accepts `"24h"` and `"12h"`. Both use local time.
-- `wallpaper` defaults to the theme's solid background. Set a PNG or JPEG
-  path to fill each display with a center crop.
-- Deadbolt follows the system GTK theme when `theme` is empty and the inline
-  `[colors]` and `[password]` tables are absent. The example config shows
-  how to enable inline Nord Dark colors and adjust the password field’s
-  `corner_radius`. Set `theme = "themes/nord.toml"` to import the bundled
-  theme, or point to your own TOML file. A valid import takes precedence over
-  inline colors and radius.
-- `font` selects an installed font family. Leave it blank for the system
-  GTK font family.
-
-Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
-`config.toml`. A missing or unreadable wallpaper leaves the solid background.
-
-## Fedora RPM
-
-COPR builds packages for Fedora 45 and Rawhide.
-
-```sh
-sudo dnf copr enable washkinazy/wayland-utils
-sudo dnf install deadbolt
-```
-
-The RPM installs `/usr/bin/deadbolt`. Update a session command that points directly
-to a local build before switching it to the packaged executable.
-Example settings and the Nord theme are under `/usr/share/deadbolt/`.
-
-See [release and COPR setup](packaging/COPR.md).
