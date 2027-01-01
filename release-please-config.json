@@ -19,11 +19,11 @@
         {
           "type": "toml",
           "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name.value == 'deadbolt')].version"
+          "jsonpath": "$.package[?(@.name.value == 'waytumbler')].version"
         },
         {
           "type": "generic",
-          "path": "packaging/deadbolt.spec"
+          "path": "packaging/waytumbler.spec"
         }
       ]
     }

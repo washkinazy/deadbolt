@@ -53,7 +53,7 @@ impl Appearance {
         let Some(config_root) = config_root else {
             return Self::default();
         };
-        Self::load_from(&config_root.join("deadbolt"), home.as_deref())
+        Self::load_from(&config_root.join("waytumbler"), home.as_deref())
     }
 
     fn load_from(config_dir: &Path, home: Option<&Path>) -> Self {
