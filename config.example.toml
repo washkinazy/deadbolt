@@ -4,3 +4,6 @@ clock_format = "24h" # 24h, 12h
 
 # Use an absolute path, ~/path, or a path relative to this file.
 wallpaper = ""
+
+# Percentage of black applied to the wallpaper, from 0 to 100.
+wallpaper_dim = 0
