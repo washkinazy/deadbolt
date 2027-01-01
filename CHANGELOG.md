@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.0](https://github.com/washkinazy/deadbolt/compare/v0.1.4...v0.2.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* Deadbolt now follows the GTK 4 theme. Legacy font, theme, colors, and password styling settings are ignored.
+
+### Bug Fixes
+
+* use native GTK styling on the lock screen ([#26](https://github.com/washkinazy/deadbolt/issues/26)) ([7a18bfa](https://github.com/washkinazy/deadbolt/commit/7a18bfa67aaa74482475af9e7ab11d397c844813))
+
 ## [0.1.4](https://github.com/washkinazy/deadbolt/compare/v0.1.3...v0.1.4) (2027-01-01)
 
 
