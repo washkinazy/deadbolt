@@ -54,7 +54,9 @@ jobs:
           config=$(mktemp)
           trap 'rm -f "$config"' EXIT
           printf '%s\n' "$COPR_CONFIG" > "$config"
-          copr-cli --config "$config" buildscm washkinazy/vShell \
-            --clone-url https://github.com/washkinazy/visor.git \
+          package=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["name"])')
+          copr-cli --config "$config" buildscm washkinazy/wayland-utils \
+            --clone-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
             --type git --commit "$RELEASE_TAG" \
-            --subdir packaging --spec visor.spec --method rpkg --enable-net on --nowait
+            --subdir packaging --spec "$package.spec" --method rpkg \
+            --chroot fedora-45-x86_64 --chroot fedora-rawhide-x86_64 --enable-net on --nowait

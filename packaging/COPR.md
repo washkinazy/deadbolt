@@ -1,13 +1,15 @@
 # Releases and COPR
 
 Release Please updates `VERSION`, Cargo metadata, the release manifest, and
-`packaging/visor.spec`. Once the generated release PR merges, Actions queues
-its `vX.Y.Z` tag for an SCM build in `washkinazy/vShell`. COPR builds from the
-tag using rpkg. Networking is requested for that build to fetch locked crates.
+`packaging/deadbolt.spec`. Once the generated release PR merges, Actions queues
+its `vX.Y.Z` tag for an SCM build in `washkinazy/wayland-utils`. COPR builds from the
+tag using rpkg for Fedora 45 and Rawhide on x86-64. The build uses the network
+to fetch locked crates.
 
-The repository needs the existing `RELEASE_PLEASE_TOKEN` and a `COPR_CONFIG`
+The repository needs the `COPR_PUBLISH_ENABLED` variable set to `true`,
+the existing `RELEASE_PLEASE_TOKEN`, and a `COPR_CONFIG`
 Actions secret containing the COPR API client configuration for an account with
-permission to build in `washkinazy/vShell`. The workflow uses a private file for
+permission to build in `washkinazy/wayland-utils`. The workflow uses a private file for
 these credentials and removes it on exit.
 
 Cargo, code, and packaging changes run the Fedora build matrix, including RPM

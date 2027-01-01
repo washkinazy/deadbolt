@@ -12,9 +12,9 @@ use std::{env, process::ExitCode};
 use anyhow::{Result, bail, ensure};
 
 const HELP: &str = "\
-Usage: visor [lock]
-       visor --help
-       visor --version
+Usage: deadbolt [lock]
+       deadbolt --help
+       deadbolt --version
 
 Lock the current Wayland session and return after the compositor confirms it.
 Enter your account password on the lock screen to unlock.";
@@ -29,13 +29,13 @@ fn run() -> Result<()> {
             Ok(())
         }
         [arg] if arg == "--version" || arg == "-V" => {
-            println!("visor {}", env!("CARGO_PKG_VERSION"));
+            println!("deadbolt {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         [arg] if arg == "--lock-worker" => {
             ensure!(
                 env::var_os("WAYLAND_DEBUG").is_none(),
-                "the Visor lock worker requires Wayland debug tracing to be unset"
+                "the Deadbolt lock worker requires Wayland debug tracing to be unset"
             );
             if let Some(claim) = session::Session::worker()?.claim()? {
                 let auth = auth::Policy::system()?;
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("visor: {error:#}");
+            eprintln!("deadbolt: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -62,7 +62,7 @@ fn main() -> ExitCode {
 #[ignore = "run only inside an isolated compositor with a private PAM fixture"]
 fn compositor_fixture() -> Result<()> {
     use anyhow::Context;
-    let directory = env::var_os("VISOR_TEST_PAM_DIR").context("set VISOR_TEST_PAM_DIR")?;
+    let directory = env::var_os("DEADBOLT_TEST_PAM_DIR").context("set DEADBOLT_TEST_PAM_DIR")?;
     if env::var_os("WAYLAND_SOCKET").is_none() {
         let mut command = std::process::Command::new(env::current_exe()?);
         command.args(["--exact", "--ignored", "compositor_fixture", "--nocapture"]);

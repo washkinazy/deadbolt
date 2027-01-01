@@ -23,7 +23,7 @@ def normalized(path, text):
             if "source" not in package:
                 package.pop("version")
         return data
-    if path == "packaging/visor.spec":
+    if path == "packaging/deadbolt.spec":
         return re.sub(r"^Version:.*$", "Version:", text, flags=re.MULTILINE)
     if path == ".release-please-manifest.json":
         data = json.loads(text)
@@ -59,7 +59,7 @@ def release_only(base, head):
         "CHANGELOG.md",
         "Cargo.toml",
         "Cargo.lock",
-        "packaging/visor.spec",
+        "packaging/deadbolt.spec",
         ".release-please-manifest.json",
     }
     if not paths or not set(paths) <= allowed:
