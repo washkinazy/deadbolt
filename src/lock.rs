@@ -60,14 +60,13 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     gdk::set_allowed_backends("wayland");
     gtk::init().context("initialize GTK on Wayland")?;
     claim.verify_display()?;
-    let display = gdk::Display::default().context("open the Wayland display")?;
+    gdk::Display::default().context("open the Wayland display")?;
     ensure!(
         gtk4_session_lock::is_supported(),
         "the compositor does not support the Wayland session-lock protocol"
     );
 
     let appearance = Appearance::load();
-    panel::install_theme(&display, &appearance);
     let (wallpaper_send, wallpaper_receive) = mpsc::channel();
     if let Some(path) = appearance.wallpaper.clone()
         && let Err(error) = thread::Builder::new()
