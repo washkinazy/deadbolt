@@ -16,7 +16,9 @@ install: build
         fi; \
     }; \
     mkdir -p -- "$config_dir"; \
-    seed_config config.example.toml "$config_dir/config.toml"
+    if [ ! -e "$config_dir/config.toml" ] && [ ! -L "$config_dir/config.toml" ]; then \
+        seed_config config.example.kdl "$config_dir/config.kdl"; \
+    fi
     install -Dm755 "{{build_dir}}/release/waytumbler" "$HOME/.local/bin/waytumbler"
 
 uninstall:

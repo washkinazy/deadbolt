@@ -118,7 +118,7 @@ jobs:
           export XDG_CONFIG_HOME="$install_home/.config"
           just install
           test "$("$HOME/.local/bin/$package" --version)" = "$package $(cat VERSION)"
-          cmp config.example.toml "$XDG_CONFIG_HOME/$package/config.toml"
+          cmp config.example.kdl "$XDG_CONFIG_HOME/$package/config.kdl"
           just uninstall
           test ! -e "$HOME/.local/bin/$package"
       - name: Check package version
