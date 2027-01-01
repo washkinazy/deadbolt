@@ -38,11 +38,11 @@ test "$(target/release/%{name} --version)" = "%{name} %{version}"
 
 %install
 install -Dm755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
-install -Dm644 config.example.toml %{buildroot}%{_datadir}/%{name}/config.example.toml
+install -Dm644 config.example.kdl %{buildroot}%{_datadir}/%{name}/config.example.kdl
 
 %files
 %license LICENSE
 %doc README.md CHANGELOG.md
 %{_bindir}/%{name}
 %dir %{_datadir}/%{name}
-%{_datadir}/%{name}/config.example.toml
+%{_datadir}/%{name}/config.example.kdl

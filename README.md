@@ -16,37 +16,46 @@ stays up until PAM authenticates your password and validates your account.
 
 ## Appearance
 
-Waytumbler reads `waytumbler/config.toml` under your config root. The default
-location is `~/.config/waytumbler/config.toml`. Set an absolute
+Waytumbler reads `waytumbler/config.kdl` under your config root. The default
+location is `~/.config/waytumbler/config.kdl`. Set an absolute
 `XDG_CONFIG_HOME` to use a different root. Changes take effect on the next lock.
 
-```toml
-placement = "center"
-clock_placement = "top"
-clock_format = "24h"
-# clock_font_size = 36
-# password_font_size = 16
-wallpaper = ""
-wallpaper_dim = 0
+```kdl
+date {
+    time-format "24h"
+    date-format "%A, %B %-d"
+    placement "top"
+    // font-size 36
+}
+
+prompt {
+    placement "center"
+    // font-size 16
+}
+
+wallpaper {
+    image ""
+    dim 0
+}
 ```
 
-- Set `placement` to `"top"`, `"center"`, or `"bottom"` to place the password
-  field. The default is `"center"`.
-- Set `clock_placement` to `"top"`, `"center"`, or `"bottom"` to place the
-  clock and date independently. The default is the upper third of the screen.
-  When both settings select the same area, the clock sits above the password field.
-- Set `clock_format` to `"24h"` or `"12h"`. Both use local time.
-- Set `clock_font_size` and `password_font_size` independently in points
-  (up to `144`). The date scales with the clock. Leave either setting unset
-  or set it to `0` to use the GTK theme's size. The theme supplies the font family.
-- Set `wallpaper` to a PNG or JPEG file for a center-cropped background.
-  An empty or unreadable wallpaper uses the theme’s solid background.
-- Set `wallpaper_dim` to a percentage from `0` to `100`. The default is `0`.
-  For a subtle dim, try `20`.
+- In `date`, set the time with `time-format "24h"`, `time-format "12h"`,
+  or a custom strftime format like `"%H:%M"`. Use a strftime format for
+  `date-format`. Both use local time.
+- Set `placement` to `"top"`, `"center"`, or `"bottom"` in either `date`
+  or `prompt`. By default, the clock and date sit in the upper third and
+  the password entry is centered. When the settings select the same area,
+  the clock sits above the password entry.
+- Set `font-size` independently in `date` and `prompt` to choose sizes in
+  points (up to `144`). The date scales with the clock. Omit either setting
+  or use `0` for the GTK theme's size. The theme supplies the font family.
+- Under `wallpaper`, set `image` to a PNG or JPEG file for a center-cropped
+  background. An empty or unreadable image uses the theme's solid background.
+  Set `dim` to a percentage from `0` to `100`. For a subtle dim, try `20`.
 
-Wallpaper paths accept absolute paths, `~/`, and paths relative to
-`config.toml`. The GTK 4 theme supplies the widget styling and font. Waytumbler
-ignores legacy `theme`, `font`, `[colors]`, and `[password]` settings.
+Wallpaper paths accept absolute paths, `~/`, and paths relative to the config
+file. Waytumbler tries `config.kdl` first and can still read an existing
+`config.toml` from the same directory.
 
 ## Install from Fedora COPR
 
@@ -59,7 +68,7 @@ sudo dnf install waytumbler
 
 The RPM installs `/usr/bin/waytumbler`. Use that path for any idle-manager
 command that explicitly points to the system package. The example config is
-`/usr/share/waytumbler/config.example.toml`. See
+`/usr/share/waytumbler/config.example.kdl`. See
 [COPR publishing](packaging/COPR.md) for release and retry details.
 
 ## Local development with Podman
@@ -81,7 +90,7 @@ GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries and Fedora’s
 ## Local installation
 
 `just install` builds the release in Podman and installs it to
-`~/.local/bin/waytumbler`. It creates a config file when one is missing.
+`~/.local/bin/waytumbler`. It seeds `config.kdl` when there is no existing config.
 
 ```sh
 just install

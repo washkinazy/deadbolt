@@ -4,9 +4,11 @@ use std::{
 };
 
 use gtk::{gdk, prelude::*};
-use jiff::ZonedDateTime;
+use jiff::{ZonedDateTime, fmt::strtime};
 
-use crate::config::{Appearance, ClockFormat, Placement};
+use crate::config::{
+    Appearance, DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, Placement, TWELVE_HOUR_TIME_FORMAT,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -106,15 +108,23 @@ impl Panel {
             field,
             status,
         };
-        panel.update_clock(appearance.clock_format);
+        panel.update_clock(appearance);
         panel.update_prompt(Status::Enter, false, 0, false);
         panel
     }
 
-    pub fn update_clock(&self, format: ClockFormat) {
-        let (time, date) = clock_labels(&ZonedDateTime::now(), format);
-        self.time.set_text(&time);
-        self.date.set_text(&date);
+    pub fn update_clock(&self, appearance: &Appearance) {
+        let (time, date) = clock_labels(
+            &ZonedDateTime::now(),
+            &appearance.time_format,
+            &appearance.date_format,
+        );
+        if self.time.text().as_str() != time {
+            self.time.set_text(&time);
+        }
+        if self.date.text().as_str() != date {
+            self.date.set_text(&date);
+        }
     }
 
     pub fn update_prompt(&self, status: Status, focused: bool, count: usize, caps_lock: bool) {
@@ -277,22 +287,29 @@ fn window_background(window: &gtk::Window) -> gdk::RGBA {
         .unwrap_or(gdk::RGBA::BLACK)
 }
 
-fn clock_labels(now: &ZonedDateTime, format: ClockFormat) -> (String, String) {
-    let time = match format {
-        ClockFormat::Twelve => "%-I:%M %p",
-        ClockFormat::TwentyFour => "%H:%M",
-    };
+fn clock_labels(now: &ZonedDateTime, time_format: &str, date_format: &str) -> (String, String) {
     (
-        now.strftime(time).to_string(),
-        now.strftime("%A, %B %-d").to_string(),
+        strtime::format(time_format, now)
+            .unwrap_or_else(|_| now.strftime(DEFAULT_TIME_FORMAT).to_string()),
+        strtime::format(date_format, now)
+            .unwrap_or_else(|_| now.strftime(DEFAULT_DATE_FORMAT).to_string()),
     )
 }
 
-pub fn clock_delay() -> Duration {
+pub fn clock_delay(appearance: &Appearance) -> Duration {
+    let interval = if matches!(
+        appearance.time_format.as_str(),
+        DEFAULT_TIME_FORMAT | TWELVE_HOUR_TIME_FORMAT
+    ) && appearance.date_format == DEFAULT_DATE_FORMAT
+    {
+        60
+    } else {
+        1
+    };
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
-    Duration::from_secs(60 - elapsed.as_secs() % 60)
+    Duration::from_secs(interval - elapsed.as_secs() % interval)
         - Duration::from_nanos(u64::from(elapsed.subsec_nanos()))
 }
 
@@ -327,12 +344,20 @@ mod tests {
     fn formats_time_and_date_from_the_same_instant() {
         let now: ZonedDateTime = "2026-05-06T19:14:00+00:00[UTC]".parse().unwrap();
         assert_eq!(
-            clock_labels(&now, ClockFormat::TwentyFour),
+            clock_labels(&now, DEFAULT_TIME_FORMAT, DEFAULT_DATE_FORMAT),
             ("19:14".into(), "Wednesday, May 6".into())
         );
         assert_eq!(
-            clock_labels(&now, ClockFormat::Twelve),
+            clock_labels(&now, TWELVE_HOUR_TIME_FORMAT, DEFAULT_DATE_FORMAT),
             ("7:14 PM".into(), "Wednesday, May 6".into())
+        );
+        assert_eq!(
+            clock_labels(&now, "%H:%M:%S", "%Y-%m-%d"),
+            ("19:14:00".into(), "2026-05-06".into())
+        );
+        assert_eq!(
+            clock_labels(&now, "%!", "%!"),
+            ("19:14".into(), "Wednesday, May 6".into())
         );
     }
 }

@@ -98,11 +98,11 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
         focus: None,
         enter_down: false,
         caps_lock: false,
+        next_clock: Instant::now() + panel::clock_delay(&appearance),
         appearance,
         panels: Vec::new(),
         wallpaper: None,
         wallpaper_receive,
-        next_clock: Instant::now() + panel::clock_delay(),
     }));
     let main_loop = glib::MainLoop::new(None, false);
     let lock = Instance::new();
@@ -501,9 +501,9 @@ impl State {
             self.wallpaper = Some(texture);
         }
         if Instant::now() >= self.next_clock {
-            self.next_clock = Instant::now() + panel::clock_delay();
+            self.next_clock = Instant::now() + panel::clock_delay(&self.appearance);
             for (_, panel) in &self.panels {
-                panel.update_clock(self.appearance.clock_format);
+                panel.update_clock(&self.appearance);
             }
         }
         if let Ok(success) = self.auth_receive.try_recv()

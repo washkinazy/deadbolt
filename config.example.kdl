@@ -1,0 +1,17 @@
+date {
+    time-format "24h"
+    date-format "%A, %B %-d"
+    placement "top" // top, center, bottom
+    // font-size 36
+}
+
+prompt {
+    placement "center" // top, center, bottom
+    // font-size 16
+}
+
+wallpaper {
+    // Use an absolute path, ~/path, or a path relative to this file.
+    image ""
+    dim 0 // 0 to 100 percent
+}
