@@ -1,64 +1,68 @@
 # Working on Deadbolt
 
-Deadbolt is a local Rust screen locker for Fedora and Niri. Read README.md for
-the protocol, PAM policy, and command behavior. Follow Vigil's branch, review,
-and validation pattern.
+Deadbolt is a Rust and GTK 4 Wayland screen locker. Target Fedora 45 and
+Rawhide with standalone Niri. Read [README.md](README.md) for the current
+user commands and install paths.
 
-- Keep application code here and session startup and personal preferences in
-  the dotfiles repository. Preserve unrelated work.
-- For the local prototype, use `just install` to install to `~/.local/bin/deadbolt`.
-  Add Fedora RPM and COPR publishing when the suite is ready for packaging.
-- Do not select a license or claim compatibility with untested compositors.
+- Keep application code here and personal settings, keybindings, and idle
+  policy in the dotfiles repository. Preserve unrelated changes.
+- Use `just install` for a local development build. Keep the binary name,
+  config directory, RPM, documentation, and release metadata in sync.
+- Leave licensing decisions to the project owner. Document tested environments.
+
+## README conventions
+
+- Start with the locker's purpose and supported desktop. Put lock controls,
+  command behavior, and saved settings before development details.
+- Give the Fedora RPM, Podman development, and local installation their own
+  sections. Keep native build dependencies in the Containerfile and list
+  the host runtime requirements where users need them.
+- Link to [COPR publishing](packaging/COPR.md) for release automation and retries.
 
 ## Branch and review workflow
 
-1. Work on a feature branch. Use `codex/` for agent-created branches unless the
-   user requests another prefix. Keep fixes on the same branch.
-2. Read the affected code and define scope, assumptions, and acceptance checks.
-   For substantial changes headed to a PR, assign planning and implementation
-   to separate agents where available.
-3. Test and review the diff for correctness, security, and maintainability.
-   Assign testing and final audit to separate agents where available. Address
-   findings and rerun the affected checks.
-4. Open a draft PR against `main` with a
-   Conventional Commit title, a change summary, and validation results. Mark it
-   ready after the required checks pass on the reviewed head. If the base
-   advances, update the branch and rerun validation. Confirm the merge and sync
-   local `main` before calling the PR complete.
+1. Use a feature branch with the `codex/` prefix for agent-created branches
+   unless the user requests a different prefix. Keep follow-up fixes on the
+   same branch.
+2. Define scope, assumptions, and acceptance checks before implementing. For
+   substantial PRs, use separate agents for planning and implementation where
+   available and authorized.
+3. Review the diff for correctness, security, and maintainability. Use separate
+   agents for testing and final review where available and authorized. Fix
+   findings and rerun affected checks.
+4. Open a draft PR against `main` with a Conventional Commit title, change
+   summary, and validation results. Mark it ready after the required `CI`
+   check passes on the current head. Confirm the merge and sync local `main`.
 
-The main ruleset requires the `CI` check. Markdown-only changes run a
-lightweight gate and skip builds, tests, and Release Please. Mixed changes
-retain normal validation. Owner-authored PRs and Cargo-only Dependabot PRs
-can auto-merge after validation. Release Please owns version bumps.
+Markdown-only changes use lightweight CI and skip builds, tests, Release Please,
+and COPR. Mixed changes follow normal validation. Owner-authored PRs and
+Cargo-only Dependabot PRs can auto-merge after validation. Release Please
+updates version files and the changelog in a separate PR and publishes the
+tagged release. Verify the COPR submission when publishing is enabled.
 
 ## Architecture and implementation
 
 - Use the compositor's session-lock protocol and report readiness only after
-  the compositor confirms the lock.
-- Authenticate the current Unix account through system PAM. Unlock only after
-  successful authentication and account validation. On errors, fail closed.
+  the compositor confirms the lock. Verify the named Wayland socket and pass
+  the verified connection to the worker. Keep client-side Wayland tracing
+  disabled while the worker handles keyboard input.
+- Authenticate the current Unix account through the system PAM policy.
+  Unlock only after successful authentication and account validation. On
+  errors, fail closed.
 - Keep password handling and FFI localized, wipe application-owned copies,
   and keep credentials out of logs, command arguments, and environment.
-- Keep `Cargo.lock` and document native dependencies. Use typed argument lists
-  for subprocesses. Keep first-party Rust free of unsafe code unless an
-  integration needs a narrowly scoped, reviewed exception with documented
-  invariants.
+- Commit `Cargo.lock` and declare native build dependencies in the Containerfile.
+  Use typed arguments for subprocesses. Document the invariants of any
+  narrowly scoped exception to the first-party unsafe-code restriction.
 
 ## Validation
 
-Run the checks appropriate to the change once the Rust project exists:
+Use `just check`, `just test`, and `just build` for Podman-backed local checks.
+Run the applicable formatting, Clippy, and documentation checks from CI.
+Run `cargo audit --deny unsound --deny yanked` after dependency updates.
+Report any blocked checks.
 
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked --offline -- -D warnings
-cargo test --workspace --locked --offline
-cargo build --workspace --locked --offline
-cargo doc --workspace --no-deps --locked --offline
-```
-
-- Report missing tools, unavailable dependencies, and blocked checks. Run
-  `cargo audit --deny unsound --deny yanked` after dependency updates. Keep
-  RustSec auditing in CI when the hosted workflow is added.
-- Test PAM credentials and denial with a private fixture. Test multiple outputs,
-  output changes, lock confirmation, and cancellation behavior on an isolated
-  compositor. Preserve the live session and existing Vigil configuration.
+Use a private PAM fixture for authentication checks. Use an isolated
+compositor for multiple-output, output-change, lock-confirmation, and
+cancellation tests. Use a temporary home for installer tests and preserve the
+live session and existing Vigil configuration.
