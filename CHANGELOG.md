@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/washkinazy/deadbolt/compare/v0.1.2...v0.1.3) (2027-01-01)
+
+
+### Features
+
+* rename Visor to Deadbolt ([3a372fc](https://github.com/washkinazy/deadbolt/commit/3a372fcbfb5080d4211b65506ea82e80f7147142))
+
 ## [1.2.1](https://github.com/washkinazy/visor/compare/v1.2.0...v1.2.1) (2026-12-31)
 
 
