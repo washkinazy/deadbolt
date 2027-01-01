@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/washkinazy/waytumbler/compare/v0.4.0...v0.5.0) (2027-01-01)
+
+
+### Features
+
+* configure lock screen layout with KDL ([#32](https://github.com/washkinazy/waytumbler/issues/32)) ([384eb41](https://github.com/washkinazy/waytumbler/commit/384eb41a64517da37f133c4ee2c56ca2b98a7a8b))
+
 ## [0.4.0](https://github.com/washkinazy/waytumbler/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 
