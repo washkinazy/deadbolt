@@ -122,6 +122,8 @@ impl Session {
             .env_remove("WAYLAND_DEBUG")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
+            // The locker command can finish while the worker remains active.
+            .stderr(Stdio::null())
             .process_group(0);
         let mut child = self.spawn_worker(&mut command)?;
 
