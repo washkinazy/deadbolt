@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/washkinazy/waytumbler/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+
+### Features
+
+* add configurable wallpaper dimming ([#30](https://github.com/washkinazy/waytumbler/issues/30)) ([120d1c3](https://github.com/washkinazy/waytumbler/commit/120d1c32d2ae7ade057c5ab0a231b504797ca0af))
+
 ## [0.3.0](https://github.com/washkinazy/waytumbler/compare/v0.2.0...v0.3.0) (2027-01-01)
 
 
