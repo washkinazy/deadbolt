@@ -40,7 +40,6 @@ test "$(target/release/%{name} --version)" = "%{name} %{version}"
 %install
 install -Dm755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
 install -Dm644 config.example.toml %{buildroot}%{_datadir}/%{name}/config.example.toml
-install -Dm644 themes/nord.toml %{buildroot}%{_datadir}/%{name}/themes/nord.toml
 
 %files
 %license LICENSE
@@ -48,5 +47,3 @@ install -Dm644 themes/nord.toml %{buildroot}%{_datadir}/%{name}/themes/nord.toml
 %{_bindir}/%{name}
 %dir %{_datadir}/%{name}
 %{_datadir}/%{name}/config.example.toml
-%dir %{_datadir}/%{name}/themes
-%{_datadir}/%{name}/themes/nord.toml

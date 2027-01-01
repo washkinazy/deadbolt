@@ -119,7 +119,6 @@ jobs:
           just install
           test "$("$HOME/.local/bin/$package" --version)" = "$package $(cat VERSION)"
           cmp config.example.toml "$XDG_CONFIG_HOME/$package/config.toml"
-          cmp themes/nord.toml "$XDG_CONFIG_HOME/$package/themes/nord.toml"
           just uninstall
           test ! -e "$HOME/.local/bin/$package"
       - name: Check package version

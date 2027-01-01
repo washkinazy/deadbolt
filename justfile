@@ -15,9 +15,8 @@ install: build
             (set -C; cat "$1" > "$2"); \
         fi; \
     }; \
-    mkdir -p -- "$config_dir/themes"; \
-    seed_config config.example.toml "$config_dir/config.toml"; \
-    seed_config themes/nord.toml "$config_dir/themes/nord.toml"
+    mkdir -p -- "$config_dir"; \
+    seed_config config.example.toml "$config_dir/config.toml"
     install -Dm755 "{{build_dir}}/release/deadbolt" "$HOME/.local/bin/deadbolt"
 
 uninstall:

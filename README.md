@@ -1,7 +1,7 @@
 # Deadbolt
 
 Deadbolt is a Wayland screen locker for Fedora and Niri that follows your GTK 4
-theme by default.
+theme.
 
 ## Lock the screen
 
@@ -24,8 +24,6 @@ location is `~/.config/deadbolt/config.toml`. Set an absolute
 placement = "center"
 clock_format = "24h"
 wallpaper = ""
-theme = ""
-font = ""
 ```
 
 - Set `placement` to `"top"`, `"center"`, or `"bottom"` to move the clock,
@@ -33,14 +31,10 @@ font = ""
 - Set `clock_format` to `"24h"` or `"12h"`. Both use local time.
 - Set `wallpaper` to a PNG or JPEG file for a center-cropped background.
   An empty or unreadable wallpaper uses the theme’s solid background.
-- Set `theme` to a TOML file to import a palette and password field radius.
-  An empty value uses GTK colors by default. See the
-  [example config](config.example.toml) for inline colors and password styling.
-  A valid theme import takes precedence over those settings.
-- Set `font` to an installed font family, or leave it blank to use the GTK font.
 
-Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
-`config.toml`.
+Wallpaper paths accept absolute paths, `~/`, and paths relative to
+`config.toml`. The GTK 4 theme supplies the widget styling and font. Deadbolt
+ignores legacy `theme`, `font`, `[colors]`, and `[password]` settings.
 
 ## Install from Fedora COPR
 
@@ -52,8 +46,8 @@ sudo dnf install deadbolt
 ```
 
 The RPM installs `/usr/bin/deadbolt`. Use that path for any idle-manager
-command that explicitly points to the system package. Example settings and a
-Nord theme are under `/usr/share/deadbolt/`. See
+command that explicitly points to the system package. The example config is
+`/usr/share/deadbolt/config.example.toml`. See
 [COPR publishing](packaging/COPR.md) for release and retry details.
 
 ## Local development with Podman
@@ -75,8 +69,7 @@ GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries and Fedora’s
 ## Local installation
 
 `just install` builds the release in Podman and installs it to
-`~/.local/bin/deadbolt`. It seeds missing settings and the Nord theme in the
-Deadbolt config directory.
+`~/.local/bin/deadbolt`. It creates a config file when one is missing.
 
 ```sh
 just install
