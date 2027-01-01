@@ -49,6 +49,10 @@ behavior if the worker exits unexpectedly.
 
 Run `just uninstall` after unlocking to remove the local binary.
 
+If you previously used Visor, move the `visor` settings directory to
+`deadbolt` under your config root before installing. Update your idle
+manager or lock shortcuts to call `deadbolt lock`.
+
 ## Appearance
 
 `just install` creates `~/.config/deadbolt/config.toml` and
