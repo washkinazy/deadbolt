@@ -28,10 +28,10 @@ impl Panel {
         let window = gtk::Window::builder()
             .decorated(false)
             .deletable(false)
-            .title("Visor")
+            .title("Deadbolt")
             .build();
         window.connect_close_request(|_| gtk::glib::Propagation::Stop);
-        window.add_css_class("visor-lock");
+        window.add_css_class("deadbolt-lock");
         let root = gtk::Overlay::new();
         let backdrop = gtk::DrawingArea::new();
         let background = appearance.theme.as_ref().map_or_else(
@@ -63,7 +63,7 @@ impl Panel {
         root.add_overlay(&picture);
 
         let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        card.add_css_class("visor-card");
+        card.add_css_class("deadbolt-card");
         card.set_halign(gtk::Align::Center);
         card.set_valign(match appearance.placement {
             Placement::Top => gtk::Align::Start,
@@ -75,22 +75,22 @@ impl Panel {
         card.set_margin_start(16);
         card.set_margin_end(16);
 
-        let time = label("visor-time", appearance.font.as_deref());
-        let date = label("visor-date", appearance.font.as_deref());
-        let prompt = label("visor-secret", appearance.font.as_deref());
+        let time = label("deadbolt-time", appearance.font.as_deref());
+        let date = label("deadbolt-date", appearance.font.as_deref());
+        let prompt = label("deadbolt-secret", appearance.font.as_deref());
         prompt.set_hexpand(true);
         prompt.set_xalign(0.0);
         prompt.update_state(&[gtk::accessible::State::Hidden(true)]);
         prompt.set_width_chars(19);
-        let status = label("visor-status", appearance.font.as_deref());
+        let status = label("deadbolt-status", appearance.font.as_deref());
         status.set_width_chars(29);
         status.set_wrap(true);
 
         let field = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        field.add_css_class("visor-password");
+        field.add_css_class("deadbolt-password");
         field.set_margin_top(18);
         let icon = gtk::Image::from_icon_name("system-lock-screen-symbolic");
-        icon.add_css_class("visor-lock-icon");
+        icon.add_css_class("deadbolt-lock-icon");
         field.append(&icon);
         field.append(&prompt);
         // This field is deliberately presentation-only. GTK never receives
@@ -218,49 +218,49 @@ fn brightness(color: gdk::RGBA) -> f32 {
 pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
     let palette = gtk_palette(&gtk::DrawingArea::new());
     let mut css = format!(
-        "@define-color visor_bg {}; @define-color visor_fg {};",
+        "@define-color deadbolt_bg {}; @define-color deadbolt_fg {};",
         palette.background, palette.foreground,
     );
     css.push_str(
         r"
-        .visor-lock { background-color: @visor_bg; color: @visor_fg; }
-        .visor-card {
+        .deadbolt-lock { background-color: @deadbolt_bg; color: @deadbolt_fg; }
+        .deadbolt-card {
             border-radius: 4px;
-            background-color: mix(@visor_bg, @visor_fg, 0.07);
+            background-color: mix(@deadbolt_bg, @deadbolt_fg, 0.07);
             padding: 10px 28px 20px;
         }
-        .visor-time { font-size: 58px; }
-        .visor-date { font-size: 17px; opacity: 0.85; }
-        .visor-status { font-size: 13px; opacity: 0.85; padding-top: 5px; }
-        .visor-lock-icon { color: @theme_selected_bg_color; }
-        .visor-password {
+        .deadbolt-time { font-size: 58px; }
+        .deadbolt-date { font-size: 17px; opacity: 0.85; }
+        .deadbolt-status { font-size: 13px; opacity: 0.85; padding-top: 5px; }
+        .deadbolt-lock-icon { color: @theme_selected_bg_color; }
+        .deadbolt-password {
             min-height: 40px;
             padding: 0 10px;
-            border: 2px solid alpha(@visor_fg, 0.45);
+            border: 2px solid alpha(@deadbolt_fg, 0.45);
             border-radius: 4px;
-            background-color: @visor_bg;
-            color: @visor_fg;
+            background-color: @deadbolt_bg;
+            color: @deadbolt_fg;
         }
-        .visor-password.focused { border-color: @theme_selected_bg_color; }
-        .visor-password.error { border-color: @error_color; }
-        .visor-secret { font-size: 16px; }
+        .deadbolt-password.focused { border-color: @theme_selected_bg_color; }
+        .deadbolt-password.error { border-color: @error_color; }
+        .deadbolt-secret { font-size: 16px; }
         ",
     );
     if let Some(theme) = &appearance.theme {
         css.push_str(&format!(
             r"
-            .visor-lock {{ background-color: {background}; color: {text}; }}
-            .visor-card {{ border-radius: 22px; background-color: {card}; }}
-            .visor-date, .visor-status {{ color: {muted}; opacity: 1; }}
-            .visor-lock-icon {{ color: {accent}; }}
-            .visor-password {{
+            .deadbolt-lock {{ background-color: {background}; color: {text}; }}
+            .deadbolt-card {{ border-radius: 22px; background-color: {card}; }}
+            .deadbolt-date, .deadbolt-status {{ color: {muted}; opacity: 1; }}
+            .deadbolt-lock-icon {{ color: {accent}; }}
+            .deadbolt-password {{
                 border-color: {muted};
                 border-radius: {radius}px;
                 background-color: {password};
                 color: {text};
             }}
-            .visor-password.focused {{ border-color: {accent}; }}
-            .visor-password.error {{ border-color: {error}; }}
+            .deadbolt-password.focused {{ border-color: {accent}; }}
+            .deadbolt-password.error {{ border-color: {error}; }}
             ",
             background = color(theme.background),
             text = color(theme.text),
@@ -276,9 +276,9 @@ pub fn install_theme(display: &gdk::Display, appearance: &Appearance) {
         // alongside a dark desktop preference.
         css.push_str(
             r"
-            .visor-lock-icon { color: #99c1f1; }
-            .visor-password.focused { border-color: #99c1f1; }
-            .visor-password.error { border-color: #ff938a; }
+            .deadbolt-lock-icon { color: #99c1f1; }
+            .deadbolt-password.focused { border-color: #99c1f1; }
+            .deadbolt-password.error { border-color: #ff938a; }
             ",
         );
     }

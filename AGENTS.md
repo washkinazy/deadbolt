@@ -1,12 +1,12 @@
-# Working on Visor
+# Working on Deadbolt
 
-Visor is a local Rust screen locker for Fedora and Niri. Read README.md for
+Deadbolt is a local Rust screen locker for Fedora and Niri. Read README.md for
 the protocol, PAM policy, and command behavior. Follow Vigil's branch, review,
 and validation pattern.
 
 - Keep application code here and session startup and personal preferences in
   the dotfiles repository. Preserve unrelated work.
-- For the local prototype, use `just install` to install to `~/.local/bin/visor`.
+- For the local prototype, use `just install` to install to `~/.local/bin/deadbolt`.
   Add Fedora RPM and COPR publishing when the suite is ready for packaging.
 - Do not select a license or claim compatibility with untested compositors.
 

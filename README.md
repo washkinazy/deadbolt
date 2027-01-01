@@ -1,46 +1,59 @@
-# Visor
+# Deadbolt
 
-Visor is a local Wayland screen locker for Fedora and Niri. It creates a lock
+Deadbolt is a local Wayland screen locker for Fedora and Niri. It creates a lock
 surface on every output and keeps the lock active as displays are added or
 removed. Enter your Unix account password to unlock. Backspace removes the
 last character, and Escape clears the field. The outlined field shows a caret on
 the output that has keyboard focus. Typing and Backspace follow the
 compositor's repeat settings.
 
+## Local development with Podman
+
+Install Just and Podman on the host. The Fedora 45 development image supplies
+Rust and the native build dependencies.
+
+```sh
+just check
+just test
+just build
+```
+
+The recipes reuse the image layers and keep Cargo downloads and build outputs
+in `target/podman/`.
+
 ## Local installation
 
-Build with Rust 1.89 or newer, Just, GTK 4, and Fedora's
-`gtk4-devel`, `gtk4-layer-shell-devel`, and `libxkbcommon-devel` packages.
-Visor uses Linux-PAM (`libpam.so.0`), Fedora's root-owned
-`/etc/pam.d/system-auth` stack, and installed sans-serif fonts. No separate
-PAM profile is needed.
+`just install` builds the release in Podman and installs it to
+`~/.local/bin/deadbolt`. Deadbolt runs on the host and uses the GTK 4,
+GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries, Fedora's root-owned
+`/etc/pam.d/system-auth` stack, and installed sans-serif fonts.
 
 ```sh
 just install
-~/.local/bin/visor lock
+~/.local/bin/deadbolt lock
 ```
 
-`visor lock` returns success after Niri confirms the session is locked. The
+`deadbolt lock` returns success after Niri confirms the session is locked. The
 worker keeps running until successful PAM authentication and account
 validation. Repeated and concurrent lock requests can use the same worker.
-Visor connects to the named compositor socket from `WAYLAND_DISPLAY`.
+Deadbolt connects to the named compositor socket from `WAYLAND_DISPLAY`.
 The worker passes a verified Wayland connection to GTK and requires compositor
 confirmation before reporting readiness. It disables client-side Wayland
 tracing while it handles keyboard input. GTK sizes the lock surfaces to the
-compositor's output configuration. Visor does not initiate suspend.
+compositor's output configuration. Deadbolt does not initiate suspend.
 
-Visor supplies one password to PAM. Prompts that require additional responses,
+Deadbolt supplies one password to PAM. Prompts that require additional responses,
 such as password changes or a second manually entered token, are outside
-the prototype's input flow. Visor relies on the compositor for fail-closed
+the prototype's input flow. Deadbolt relies on the compositor for fail-closed
 behavior if the worker exits unexpectedly.
 
 Run `just uninstall` after unlocking to remove the local binary.
 
 ## Appearance
 
-`just install` creates `~/.config/visor/config.toml` and
-`~/.config/visor/themes/nord.toml` if they are missing. If
-`XDG_CONFIG_HOME` is an absolute path, Visor uses that directory in place
+`just install` creates `~/.config/deadbolt/config.toml` and
+`~/.config/deadbolt/themes/nord.toml` if they are missing. If
+`XDG_CONFIG_HOME` is an absolute path, Deadbolt uses that directory in place
 of `~/.config`. Reinstalling preserves your settings, and `just uninstall`
 keeps them. The next lock reads the config again.
 
@@ -57,7 +70,7 @@ font = ""
 - `clock_format` accepts `"24h"` and `"12h"`. Both use local time.
 - `wallpaper` defaults to the theme's solid background. Set a PNG or JPEG
   path to fill each display with a center crop.
-- Visor follows the system GTK theme when `theme` is empty and the inline
+- Deadbolt follows the system GTK theme when `theme` is empty and the inline
   `[colors]` and `[password]` tables are absent. The example config shows
   how to enable inline Nord Dark colors and adjust the password field’s
   `corner_radius`. Set `theme = "themes/nord.toml"` to import the bundled
@@ -71,13 +84,15 @@ Theme and wallpaper paths accept absolute paths, `~/`, and paths relative to
 
 ## Fedora RPM
 
+COPR builds packages for Fedora 45 and Rawhide.
+
 ```sh
-sudo dnf copr enable washkinazy/vShell
-sudo dnf install visor
+sudo dnf copr enable washkinazy/wayland-utils
+sudo dnf install deadbolt
 ```
 
-The RPM installs `/usr/bin/visor`. Update a session command that points directly
+The RPM installs `/usr/bin/deadbolt`. Update a session command that points directly
 to a local build before switching it to the packaged executable.
-Example settings and the Nord theme are under `/usr/share/visor/`.
+Example settings and the Nord theme are under `/usr/share/deadbolt/`.
 
 See [release and COPR setup](packaging/COPR.md).

@@ -71,15 +71,15 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     let (wallpaper_send, wallpaper_receive) = mpsc::channel();
     if let Some(path) = appearance.wallpaper.clone()
         && let Err(error) = thread::Builder::new()
-            .name("visor-wallpaper".into())
+            .name("deadbolt-wallpaper".into())
             .spawn(move || match wallpaper::load(&path) {
                 Ok(image) => {
                     let _ = wallpaper_send.send(image);
                 }
-                Err(error) => eprintln!("visor: load wallpaper. {error:#}"),
+                Err(error) => eprintln!("deadbolt: load wallpaper. {error:#}"),
             })
     {
-        eprintln!("visor: start wallpaper worker. {error}");
+        eprintln!("deadbolt: start wallpaper worker. {error}");
     }
     let (auth_send, auth_receive) = mpsc::channel();
     let state = Rc::new(RefCell::new(State {
@@ -124,7 +124,7 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
         if let Some(state) = owner.upgrade() {
             state
                 .borrow_mut()
-                .end(Some("the compositor declined the Visor lock"));
+                .end(Some("the compositor declined the Deadbolt lock"));
         }
         stopped.quit();
     });
@@ -134,13 +134,13 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
         if let Some(state) = owner.upgrade() {
             let mut state = state.borrow_mut();
             if state.phase != Phase::Unlocking {
-                state.end(Some("the compositor revoked the Visor lock"));
+                state.end(Some("the compositor revoked the Deadbolt lock"));
                 stopped.quit();
             }
         }
     });
 
-    ensure!(lock.lock(), "the compositor declined the Visor lock");
+    ensure!(lock.lock(), "the compositor declined the Deadbolt lock");
     let owner = Rc::downgrade(&state);
     let weak_lock = lock.downgrade();
     let stopped = main_loop.clone();
@@ -190,7 +190,7 @@ fn confirm(state: &Rc<RefCell<State>>) {
         Err(error) => {
             // Keep a confirmed lock usable. A readiness failure prevents
             // Vigil from suspending without a verified lock notification.
-            eprintln!("visor: publish confirmation. {error:#}");
+            eprintln!("deadbolt: publish confirmation. {error:#}");
             return;
         }
     };
@@ -449,12 +449,12 @@ impl State {
         let sender = self.auth_send.clone();
         self.status = Status::Checking;
         if let Err(error) = thread::Builder::new()
-            .name("visor-pam".into())
+            .name("deadbolt-pam".into())
             .spawn(move || {
                 let _ = sender.send(auth.authenticate(password));
             })
         {
-            eprintln!("visor: start PAM worker. {error}");
+            eprintln!("deadbolt: start PAM worker. {error}");
             self.deny();
         }
     }

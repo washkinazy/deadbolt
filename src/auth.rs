@@ -156,7 +156,7 @@ impl Policy {
         let uid = getuid();
         ensure!(
             !uid.is_root() && uid == geteuid(),
-            "run Visor as the logged-in user"
+            "run Deadbolt as the logged-in user"
         );
         let path = Path::new("/etc/pam.d/system-auth");
         let metadata = fs::metadata(path).context("read Fedora's system-auth PAM policy")?;
@@ -165,7 +165,7 @@ impl Policy {
             "system-auth must be a root-owned PAM policy"
         );
         set_dumpable_behavior(DumpableBehavior::NotDumpable)
-            .context("protect Visor's password memory from core dumps and tracing")?;
+            .context("protect Deadbolt's password memory from core dumps and tracing")?;
         Ok(Self {
             user: account(uid.as_raw())?,
             #[cfg(test)]

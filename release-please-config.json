@@ -18,11 +18,11 @@
         {
           "type": "toml",
           "path": "Cargo.lock",
-          "jsonpath": "$.package[?(@.name.value == 'visor')].version"
+          "jsonpath": "$.package[?(@.name.value == 'deadbolt')].version"
         },
         {
           "type": "generic",
-          "path": "packaging/visor.spec"
+          "path": "packaging/deadbolt.spec"
         }
       ]
     }
