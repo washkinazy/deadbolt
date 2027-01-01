@@ -20,7 +20,7 @@ pub enum Status {
 
 pub struct Panel {
     pub window: gtk::Window,
-    pub picture: gtk::Picture,
+    picture: gtk::Picture,
     time: gtk::Label,
     date: gtk::Label,
     field: gtk::Entry,
@@ -92,8 +92,8 @@ impl Panel {
         unlock.append(&password);
         unlock.append(&status);
 
-        let clock = themed_panel(&clock);
-        let unlock = themed_panel(&unlock);
+        clock.set_overflow(gtk::Overflow::Hidden);
+        unlock.set_overflow(gtk::Overflow::Hidden);
         root.add_overlay(&clock);
         root.add_overlay(&unlock);
         position_panels(&root, &clock, &unlock, appearance);
@@ -111,6 +111,11 @@ impl Panel {
         panel.update_clock(appearance);
         panel.update_prompt(Status::Enter, false, 0, false);
         panel
+    }
+
+    pub fn set_wallpaper(&self, texture: &gdk::MemoryTexture) {
+        self.picture.set_paintable(Some(texture));
+        self.window.add_css_class("waytumbler-wallpaper");
     }
 
     pub fn update_clock(&self, appearance: &Appearance) {
@@ -154,8 +159,14 @@ impl Panel {
 const PANEL_MARGIN: i32 = 16;
 const PANEL_GAP: i32 = 12;
 
-pub fn install_font_sizes(display: &gdk::Display, appearance: &Appearance) {
-    let mut css = String::new();
+pub fn install_styles(display: &gdk::Display, appearance: &Appearance) {
+    // Wallpaper labels need contrast independent of the theme's window color.
+    let mut css = String::from(
+        ".waytumbler-wallpaper label {
+            color: white;
+            text-shadow: 0 1px 3px black, 0 0 3px black;
+        }",
+    );
     if let Some(points) = appearance.clock_font_size.filter(|&size| size > 0) {
         let points = points.min(144);
         let date_points = f32::from(points) * 0.6;
@@ -171,9 +182,6 @@ pub fn install_font_sizes(display: &gdk::Display, appearance: &Appearance) {
             ".waytumbler-entry, .waytumbler-entry text {{ font-size: {points}pt; }}"
         );
     }
-    if css.is_empty() {
-        return;
-    }
     let provider = gtk::CssProvider::new();
     provider.load_from_data(&css);
     gtk::style_context_add_provider_for_display(
@@ -185,8 +193,8 @@ pub fn install_font_sizes(display: &gdk::Display, appearance: &Appearance) {
 
 fn position_panels(
     overlay: &gtk::Overlay,
-    clock: &gtk::Frame,
-    unlock: &gtk::Frame,
+    clock: &gtk::Box,
+    unlock: &gtk::Box,
     appearance: &Appearance,
 ) {
     let clock = clock.downgrade();
@@ -204,10 +212,10 @@ fn position_panels(
         let width = overlay.width();
         let height = overlay.height();
         let available_width = (width - 2 * PANEL_MARGIN).max(1);
-        let measure = |frame: &gtk::Frame| {
-            let width = frame.measure(gtk::Orientation::Horizontal, -1).1;
+        let measure = |panel: &gtk::Box| {
+            let width = panel.measure(gtk::Orientation::Horizontal, -1).1;
             let width = width.min(available_width);
-            let height = frame.measure(gtk::Orientation::Vertical, width).1;
+            let height = panel.measure(gtk::Orientation::Vertical, width).1;
             (width, height)
         };
         let (clock_width, clock_height) = measure(&clock);
@@ -263,18 +271,6 @@ fn panel_positions(
         password_y = password_y.min(clock_y - password_height - gap);
     }
     (clock_y, password_y)
-}
-
-fn themed_panel(content: &impl IsA<gtk::Widget>) -> gtk::Frame {
-    let frame = gtk::Frame::new(None);
-    frame.add_css_class("view");
-    frame.set_overflow(gtk::Overflow::Hidden);
-    content.set_margin_top(12);
-    content.set_margin_bottom(12);
-    content.set_margin_start(12);
-    content.set_margin_end(12);
-    frame.set_child(Some(content));
-    frame
 }
 
 #[allow(deprecated, reason = "GTK has no replacement for named color lookup")]

@@ -67,7 +67,7 @@ pub fn run(auth: Policy, claim: Claim) -> Result<()> {
     );
 
     let appearance = Appearance::load();
-    panel::install_font_sizes(&display, &appearance);
+    panel::install_styles(&display, &appearance);
     let (wallpaper_send, wallpaper_receive) = mpsc::channel();
     let wallpaper_dim = appearance.wallpaper_dim;
     if let Some(path) = appearance.wallpaper.clone()
@@ -237,7 +237,7 @@ fn add_panel(state: &Rc<RefCell<State>>, lock: &Instance, monitor: &gdk::Monitor
         }
         let panel = Panel::new(&state.appearance);
         if let Some(wallpaper) = &state.wallpaper {
-            panel.picture.set_paintable(Some(wallpaper));
+            panel.set_wallpaper(wallpaper);
         }
         panel
     };
@@ -496,7 +496,7 @@ impl State {
                 width as usize * 4,
             );
             for (_, panel) in &self.panels {
-                panel.picture.set_paintable(Some(&texture));
+                panel.set_wallpaper(&texture);
             }
             self.wallpaper = Some(texture);
         }
