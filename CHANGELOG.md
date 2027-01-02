@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.4](https://github.com/washkinazy/waytumbler/compare/v0.5.3...v0.5.4) (2027-01-02)
+
+
+### Bug Fixes
+
+* hide the password placeholder while focused ([#41](https://github.com/washkinazy/waytumbler/issues/41)) ([4d18c21](https://github.com/washkinazy/waytumbler/commit/4d18c21cf5f751cd14d7144703c36df3f33dde73))
+
 ## [0.5.3](https://github.com/washkinazy/waytumbler/compare/v0.5.2...v0.5.3) (2027-01-02)
 
 
