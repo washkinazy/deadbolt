@@ -17,8 +17,11 @@ BuildRequires:  pkgconf-pkg-config
 BuildRequires:  gtk4-devel
 BuildRequires:  gtk4-layer-shell-devel
 BuildRequires:  libxkbcommon-devel
+# The PAM tests load system modules from the pam package.
+BuildRequires:  pam
 BuildRequires:  pam-devel
 Requires:       authselect-libs
+Requires:       pam
 Requires:       tzdata
 
 %description
