@@ -10,6 +10,8 @@ use crate::config::{
     Appearance, DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, Placement, TWELVE_HOUR_TIME_FORMAT,
 };
 
+const PASSWORD_LABEL: &str = "Password";
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Enter,
@@ -72,14 +74,13 @@ impl Panel {
         let field = gtk::Entry::builder()
             .editable(false)
             .can_target(false)
-            .placeholder_text("Password")
             .width_chars(19)
             .xalign(0.5)
             .build();
         field.add_css_class("waytumbler-entry");
         field.update_state(&[gtk::accessible::State::Hidden(true)]);
         let password = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        password.update_property(&[gtk::accessible::Property::Label("Password")]);
+        password.update_property(&[gtk::accessible::Property::Label(PASSWORD_LABEL)]);
         field.set_hexpand(true);
         password.append(&field);
         let unlock = gtk::Box::new(gtk::Orientation::Vertical, 4);
@@ -133,6 +134,11 @@ impl Panel {
     }
 
     pub fn update_prompt(&self, status: Status, focused: bool, count: usize, caps_lock: bool) {
+        let placeholder = if focused { "" } else { PASSWORD_LABEL };
+        if self.field.placeholder_text().as_deref().unwrap_or_default() != placeholder {
+            self.field.set_placeholder_text(Some(placeholder));
+        }
+
         if matches!(status, Status::Denied | Status::TooLong) {
             self.field.add_css_class("error");
         } else {
@@ -321,17 +327,25 @@ mod tests {
     fn places_the_password_caret_after_the_visible_mask() {
         gtk::init().unwrap();
         let panel = Panel::new(&Appearance::default());
-        for (count, focused, expected) in [
-            (1, true, 1),
-            (4, true, 4),
-            (3, true, 3),
-            (24, true, 19),
-            (24, false, 0),
-            (0, true, 0),
+        assert_eq!(
+            panel.field.placeholder_text().as_deref(),
+            Some(PASSWORD_LABEL)
+        );
+        for (status, count, focused, expected, placeholder) in [
+            (Status::Enter, 0, true, 0, ""),
+            (Status::Enter, 1, true, 1, ""),
+            (Status::Enter, 4, true, 4, ""),
+            (Status::Enter, 3, true, 3, ""),
+            (Status::Enter, 24, true, 19, ""),
+            (Status::Checking, 0, true, 0, ""),
+            (Status::Denied, 0, true, 0, ""),
+            (Status::Enter, 1, true, 1, ""),
+            (Status::Enter, 1, false, 0, PASSWORD_LABEL),
         ] {
-            panel.update_prompt(Status::Enter, focused, count, false);
+            panel.update_prompt(status, focused, count, false);
             assert_eq!(panel.field.text().as_str(), "•".repeat(expected));
             assert_eq!(panel.field.position(), expected as i32);
+            assert_eq!(panel.field.placeholder_text().as_deref(), Some(placeholder));
         }
         assert!(!panel.field.is_editable());
     }
