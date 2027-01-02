@@ -191,6 +191,7 @@ fn confirm(state: &Rc<RefCell<State>>) {
         Err(error) => {
             // Keep a confirmed lock usable. A readiness failure prevents
             // Vigil from suspending without a verified lock notification.
+            crate::session::report_startup_error(&error);
             eprintln!("waytumbler: publish confirmation. {error:#}");
             return;
         }

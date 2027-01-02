@@ -13,6 +13,11 @@ last character and Escape clears the password field.
 The command returns success after Niri confirms the lock. An idle manager such
 as Vigil can use that result before suspending the system. The lock screen
 stays up until PAM authenticates your password and validates your account.
+If startup or confirmation fails, Waytumbler exits with an error. In Vigil,
+use `vigilctl status` to see the last action and any warnings. Treat a failed
+confirmation as a reason to defer suspension.
+
+Report suspected security issues through [private reporting](SECURITY.md).
 
 ## Appearance
 

@@ -9,6 +9,15 @@ import tomllib
 from pathlib import Path
 
 
+def verify_manifest(path, version):
+    try:
+        manifest = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise SystemExit(f"Could not read the Release Please manifest: {error}") from error
+    if manifest != {".": version}:
+        raise SystemExit("VERSION and Release Please manifest differ")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag")
@@ -27,9 +36,7 @@ def main():
     ]
     if len(entries) != 1 or entries[0]["version"] != version:
         raise SystemExit(f"Cargo.lock version mismatch for {package['name']}")
-    manifest = json.loads((root / ".release-please-manifest.json").read_text())
-    if manifest != {".": version}:
-        raise SystemExit("VERSION and Release Please manifest differ")
+    verify_manifest(root / ".release-please-manifest.json", version)
     spec_version = subprocess.check_output(
         ["rpmspec", "--query", "--srpm", "--qf", "%{VERSION}",
          str(root / "packaging" / f"{package['name']}.spec")],
