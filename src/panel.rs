@@ -144,7 +144,10 @@ impl Panel {
         } else {
             String::new()
         };
-        self.field.set_text(&mask);
+        if self.field.text().as_str() != mask {
+            self.field.set_text(&mask);
+            self.field.set_position(-1);
+        }
 
         self.status.set_text(match status {
             Status::Enter if caps_lock => "Caps Lock is on",
@@ -312,6 +315,26 @@ pub fn clock_delay(appearance: &Appearance) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a private GTK display"]
+    fn places_the_password_caret_after_the_visible_mask() {
+        gtk::init().unwrap();
+        let panel = Panel::new(&Appearance::default());
+        for (count, focused, expected) in [
+            (1, true, 1),
+            (4, true, 4),
+            (3, true, 3),
+            (24, true, 19),
+            (24, false, 0),
+            (0, true, 0),
+        ] {
+            panel.update_prompt(Status::Enter, focused, count, false);
+            assert_eq!(panel.field.text().as_str(), "•".repeat(expected));
+            assert_eq!(panel.field.position(), expected as i32);
+        }
+        assert!(!panel.field.is_editable());
+    }
 
     #[test]
     fn places_the_clock_above_a_centered_password_by_default() {

@@ -42,7 +42,7 @@ install -Dm644 config.example.kdl %{buildroot}%{_datadir}/%{name}/config.example
 
 %files
 %license LICENSE
-%doc README.md CHANGELOG.md
+%doc README.md CHANGELOG.md SECURITY.md
 %{_bindir}/%{name}
 %dir %{_datadir}/%{name}
 %{_datadir}/%{name}/config.example.kdl

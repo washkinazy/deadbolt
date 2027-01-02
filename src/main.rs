@@ -51,6 +51,12 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            if env::args_os()
+                .nth(1)
+                .is_some_and(|arg| arg == "--lock-worker")
+            {
+                session::report_startup_error(&error);
+            }
             eprintln!("waytumbler: {error:#}");
             ExitCode::FAILURE
         }
@@ -62,14 +68,23 @@ fn main() -> ExitCode {
 #[ignore = "run only inside an isolated compositor with a private PAM fixture"]
 fn compositor_fixture() -> Result<()> {
     use anyhow::Context;
+    use std::io::{Read, Write};
+
     let directory =
         env::var_os("WAYTUMBLER_TEST_PAM_DIR").context("set WAYTUMBLER_TEST_PAM_DIR")?;
     if env::var_os("WAYLAND_SOCKET").is_none() {
         let mut command = std::process::Command::new(env::current_exe()?);
-        command.args(["--exact", "--ignored", "compositor_fixture", "--nocapture"]);
-        let status = session::Session::current()?
-            .spawn_worker(&mut command)?
-            .wait()?;
+        command
+            .args(["--exact", "--ignored", "compositor_fixture", "--nocapture"])
+            .env_remove("WAYLAND_DEBUG");
+        let session = session::Session::current()?;
+        if env::var_os("WAYTUMBLER_TEST_REQUEST").is_some() {
+            command
+                .env_remove("WAYTUMBLER_TEST_REQUEST")
+                .env_remove("WAYTUMBLER_TEST_START_GATE");
+            return session.request_using(command);
+        }
+        let status = session.spawn_worker(&mut command)?.wait()?;
         ensure!(
             status.success(),
             "the private lock worker exited with {status}"
@@ -77,8 +92,15 @@ fn compositor_fixture() -> Result<()> {
         return Ok(());
     }
     let policy = auth::Policy::fixture(std::path::Path::new(&directory))?;
-    let claim = session::Session::worker()?
-        .claim()?
-        .context("claim the test session")?;
+    let Some(claim) = session::Session::worker()?.claim()? else {
+        return Ok(());
+    };
+    if env::var_os("WAYTUMBLER_TEST_START_GATE").is_some() {
+        println!("Waytumbler fixture claimed the display");
+        std::io::stdout().flush()?;
+        let mut gate = [0];
+        std::io::stdin().read_exact(&mut gate)?;
+        ensure!(gate == *b"R", "invalid fixture start signal");
+    }
     lock::run(policy, claim)
 }

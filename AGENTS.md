@@ -59,8 +59,7 @@ tagged release. Verify the COPR submission when publishing is enabled.
 
 Use `just check`, `just test`, and `just build` for Podman-backed local checks.
 Run the applicable formatting, Clippy, and documentation checks from CI.
-Run `cargo audit --deny unsound --deny yanked` after dependency updates.
-Report any blocked checks.
+Dependabot handles dependency advisory updates. Report any blocked checks.
 
 Use a private PAM fixture for authentication checks. Use an isolated
 compositor for multiple-output, output-change, lock-confirmation, and

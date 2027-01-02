@@ -361,6 +361,21 @@ mod tests {
         assert!(!policy.authenticate(password));
         Ok(())
     }
+
+    #[test]
+    fn pam_authentication_and_account_success_accept_the_password() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        fs::write(
+            directory.path().join("system-auth"),
+            "auth required pam_permit.so\naccount required pam_permit.so\n",
+        )?;
+        let policy = Policy::fixture(directory.path())?;
+        let mut password = Password::default();
+        assert!(password.push("synthetic-password"));
+        assert!(policy.authenticate(password));
+        Ok(())
+    }
+
     #[test]
     fn pam_account_denial_rejects_successful_authentication() -> Result<()> {
         let directory = tempfile::tempdir()?;
