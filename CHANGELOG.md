@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3](https://github.com/washkinazy/waytumbler/compare/v0.5.2...v0.5.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* include PAM modules in the RPM build and runtime ([#39](https://github.com/washkinazy/waytumbler/issues/39)) ([7c00eb1](https://github.com/washkinazy/waytumbler/commit/7c00eb1cacda550a54f0a847118e89bebb2f5da7))
+
 ## [0.5.2](https://github.com/washkinazy/waytumbler/compare/v0.5.1...v0.5.2) (2027-01-02)
 
 
