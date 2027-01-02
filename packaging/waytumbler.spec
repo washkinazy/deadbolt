@@ -2,7 +2,7 @@
 
 Name:           waytumbler
 # x-release-please-start-version
-Version:        0.5.1
+Version:        0.5.2
 # x-release-please-end
 Release:        1%{?dist}
 Summary:        PAM-authenticated Wayland session locker

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/washkinazy/waytumbler/compare/v0.5.1...v0.5.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* keep the password caret aligned and address Waytumbler audit findings ([#36](https://github.com/washkinazy/waytumbler/issues/36)) ([ac41f0d](https://github.com/washkinazy/waytumbler/commit/ac41f0d20fc69c1762d5628a2f98bc1c153c60a7))
+
 ## [0.5.1](https://github.com/washkinazy/waytumbler/compare/v0.5.0...v0.5.1) (2027-01-01)
 
 
