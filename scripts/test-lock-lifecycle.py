@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise Waytumbler in a disposable Niri session with a private PAM policy."""
+"""Exercise Waytumbler in a disposable compositor session with private PAM."""
 
+import argparse
 import contextlib
 import json
 import os
@@ -105,16 +106,58 @@ def create_pam_fixture(directory):
     return pam, attempted
 
 
-def exercise(directory, binary):
+def start_nested_compositor(directory, env, target, stack, log):
+    runtime = Path(env["XDG_RUNTIME_DIR"])
+    config = directory / "umbriel.toml"
+    config.write_text("[general]\nshow_cheatsheet = false\n")
+    # Some compositor builds publish their session environment on startup.
+    # Keep those calls away from the host user manager.
+    bin_dir = directory / "bin"
+    bin_dir.mkdir()
+    for command in ("systemctl", "dbus-update-activation-environment", "dinitctl"):
+        stub = bin_dir / command
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o700)
+    env["PATH"] = f'{bin_dir}:{env["PATH"]}'
+    renderer_env = dict(env, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1")
+    renderer_env.pop("LIBGL_ALWAYS_SOFTWARE", None)
+    stack.enter_context(process(
+        ["umbriel", "-c", config], env=renderer_env, stdout=log("umbriel"),
+        stderr=subprocess.STDOUT,
+    ))
+    wait_for(lambda: len(list(runtime.glob("umbriel-*.sock"))) == 1, "the private Umbriel socket")
+    socket = next(runtime.glob("umbriel-*.sock"))
+    display = socket.stem.removeprefix("umbriel-")
+    env.update(WAYLAND_DISPLAY=display, UMBRIEL_SOCKET=str(socket))
+    if target == "hyprland":
+        config = directory / "hyprland.lua"
+        config.write_text('hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })\n')
+        stack.enter_context(process(
+            ["Hyprland", "--config", config], env=dict(env, HYPRLAND_NO_SD_VARS="1"),
+            stdout=log("hyprland"), stderr=subprocess.STDOUT,
+        ))
+        wait_for(lambda: len(list(runtime.glob("hypr/*/.socket.sock"))) == 1,
+                 "the nested Hyprland IPC socket")
+        env["HYPRLAND_INSTANCE_SIGNATURE"] = next(runtime.glob("hypr/*/.socket.sock")).parent.name
+
+        def displays():
+            return [p.name for p in runtime.glob("wayland-*") if p.is_socket() and p.name != display]
+
+        wait_for(lambda: len(displays()) == 1, "the nested Hyprland Wayland display")
+        env["WAYLAND_DISPLAY"] = displays()[0]
+
+
+def exercise(directory, binary, target):
     env = os.environ.copy()
     for key in (
         "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "WAYLAND_DEBUG",
-        "NIRI_SOCKET", "DBUS_SESSION_BUS_ADDRESS", "NOTIFY_SOCKET",
+        "NIRI_SOCKET", "UMBRIEL_SOCKET", "HYPRLAND_INSTANCE_SIGNATURE", "WLR_BACKENDS",
+        "DBUS_SESSION_BUS_ADDRESS", "NOTIFY_SOCKET",
         "WAYTUMBLER_SOCKET_IDENTITY", "WAYTUMBLER_TEST_REQUEST", "WAYTUMBLER_TEST_START_GATE",
     ):
         env.pop(key, None)
     for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"):
-        path = directory / key.lower()
+        path = directory / ("r" if key == "XDG_RUNTIME_DIR" else key.lower())
         path.mkdir(mode=0o700)
         env[key] = str(path)
     env.update(
@@ -145,29 +188,56 @@ def exercise(directory, binary):
             env=env, stdout=subprocess.PIPE, stderr=log("bus"), text=True,
         ))
         env["DBUS_SESSION_BUS_ADDRESS"] = read_startup_line(bus)
-        xvfb = stack.enter_context(process(
-            ["Xvfb", "-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
-            env=env, stdout=subprocess.PIPE, stderr=log("xvfb"), text=True,
-        ))
-        display = read_startup_line(xvfb)
-        if not display.isascii() or not display.isdigit():
-            raise RuntimeError("Xvfb did not return a private X display number")
-        env["DISPLAY"] = f":{display}"
-        run([binary, "--ignored", "--exact", "panel::tests::places_the_password_caret_after_the_visible_mask"],
-            dict(env, GDK_BACKEND="x11"))
+        if target == "niri":
+            xvfb = stack.enter_context(process(
+                ["Xvfb", "-displayfd", "1", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+                env=env, stdout=subprocess.PIPE, stderr=log("xvfb"), text=True,
+            ))
+            display = read_startup_line(xvfb)
+            if not display.isascii() or not display.isdigit():
+                raise RuntimeError("Xvfb did not return a private X display number")
+            env["DISPLAY"] = f":{display}"
+            run([binary, "--ignored", "--exact", "panel::tests::places_the_password_caret_after_the_visible_mask"],
+                dict(env, GDK_BACKEND="x11"))
 
-        niri_log = log("niri")
-        compositor = stack.enter_context(process(
-            ["niri", "--config", niri_config, "--", "sh", "-c",
-             'printf "%s\\n%s\\n" "$WAYLAND_DISPLAY" "$NIRI_SOCKET" > "$1"', "sh", socket_file],
-            env=env, stdout=niri_log, stderr=niri_log,
-        ))
-        wait_for(lambda: socket_file.is_file() and len(socket_file.read_text().splitlines()) == 2,
-                 "the nested Wayland display and IPC socket")
-        env["WAYLAND_DISPLAY"], env["NIRI_SOCKET"] = socket_file.read_text().splitlines()
-        window = run(["xdotool", "search", "--sync", "--onlyvisible", "--pid", str(compositor.pid)],
-                     env, capture_output=True).stdout.splitlines()[0]
-        run(["xdotool", "windowfocus", "--sync", window], env)
+            niri_log = log("niri")
+            compositor = stack.enter_context(process(
+                ["niri", "--config", niri_config, "--", "sh", "-c",
+                 'printf "%s\\n%s\\n" "$WAYLAND_DISPLAY" "$NIRI_SOCKET" > "$1"', "sh", socket_file],
+                env=env, stdout=niri_log, stderr=niri_log,
+            ))
+            wait_for(lambda: socket_file.is_file() and len(socket_file.read_text().splitlines()) == 2,
+                     "the nested Wayland display and IPC socket")
+            env["WAYLAND_DISPLAY"], env["NIRI_SOCKET"] = socket_file.read_text().splitlines()
+            window = run(["xdotool", "search", "--sync", "--onlyvisible", "--pid", str(compositor.pid)],
+                         env, capture_output=True).stdout.splitlines()[0]
+            run(["xdotool", "windowfocus", "--sync", window], env)
+
+        else:
+            start_nested_compositor(directory, env, target, stack, log)
+
+        def outputs():
+            if target == "niri":
+                args = ["niri", "msg", "--json", "outputs"]
+            elif target == "umbriel":
+                args = ["umbriel", "outputs", "--json"]
+            else:
+                args = ["hyprctl", "-j", "monitors"]
+            result = json.loads(run(args, env, capture_output=True).stdout)
+            return result if target == "niri" else {record["name"]: record for record in result}
+
+        def add_output():
+            before = outputs().keys()
+            if target == "umbriel":
+                run(["umbriel", "output-create", f"TEST-{len(before)}", "1024x768@60"], env,
+                    capture_output=True)
+            else:
+                run(["hyprctl", "output", "create", "headless"], env, capture_output=True)
+            wait_for(lambda: len(outputs().keys() - before) == 1, "the added test output")
+            return next(iter(outputs().keys() - before))
+
+        if target != "niri":
+            add_output()
 
         runtime = Path(env["XDG_RUNTIME_DIR"])
         worker_output = log("locker")
@@ -196,20 +266,32 @@ def exercise(directory, binary):
                 raise RuntimeError("an overlapping lock request failed")
         run([binary, *FIXTURE_TEST], request_env)
 
-        def outputs():
-            return json.loads(run(["niri", "msg", "--json", "outputs"], env,
-                                  capture_output=True).stdout)
+        if target == "niri":
+            available = outputs()
+            if len(available) != 1:
+                raise RuntimeError(f"Expected one nested output, found {len(available)}")
+            output = next(iter(available))
+            run(["niri", "msg", "output", output, "scale", "2"], env, capture_output=True)
+            wait_for(lambda: outputs()[output]["logical"]["scale"] == 2, "the locked output's scale change")
+        else:
+            output = add_output()
+            command = (["umbriel", "output-destroy", output] if target == "umbriel"
+                       else ["hyprctl", "output", "remove", output])
+            run(command, env, capture_output=True)
+            wait_for(lambda: output not in outputs(), "the removed test output")
+            run([binary, *FIXTURE_TEST], request_env)
 
-        available = outputs()
-        if len(available) != 1:
-            raise RuntimeError(f"Expected one nested output, found {len(available)}")
-        output = next(iter(available))
-        run(["niri", "msg", "output", output, "scale", "2"], env, capture_output=True)
-        wait_for(lambda: outputs()[output]["logical"]["scale"] == 2, "the locked output's scale change")
-
-        def enter_password(value):
-            run(["xdotool", "type", "--clearmodifiers", "--file", "-"], env, input=value)
-            run(["xdotool", "key", "Return"], env)
+        def enter_password(value, *, clear=False):
+            if target == "niri":
+                if clear:
+                    run(["xdotool", "key", "Escape"], env)
+                run(["xdotool", "type", "--clearmodifiers", "--file", "-"], env, input=value)
+                run(["xdotool", "key", "Return"], env)
+            else:
+                command = ["wtype", "-s", "250"]
+                if clear:
+                    command.extend(["-k", "Escape"])
+                run([*command, "-", "-k", "Return", "-s", "100"], env, input=value)
 
         enter_password("synthetic-denial")
         wait_for(attempted.is_file, "the rejected private authentication attempt")
@@ -220,8 +302,7 @@ def exercise(directory, binary):
         def unlock_after_retry():
             if locker.poll() is not None:
                 return True
-            run(["xdotool", "key", "Escape"], env)
-            enter_password(SYNTHETIC_PASSWORD)
+            enter_password(SYNTHETIC_PASSWORD, clear=True)
             try:
                 locker.wait(timeout=0.25)
                 return True
@@ -234,20 +315,29 @@ def exercise(directory, binary):
         if list(runtime.glob("waytumbler-*.sock")):
             raise RuntimeError("the readiness socket remained after unlock")
 
+        run([binary, *FIXTURE_TEST], request_env)
+        wait_for(lambda: len(list(runtime.glob("waytumbler-*.sock"))) == 1,
+                 "a new confirmed lock after the previous unlock")
+        enter_password(SYNTHETIC_PASSWORD)
+        wait_for(lambda: not list(runtime.glob("waytumbler-*.sock")), "the second authenticated unlock")
+
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compositor", choices=("niri", "umbriel", "hyprland"), default="niri")
+    target = parser.parse_args().compositor
     binary = cargo_test_binary()
     with tempfile.TemporaryDirectory(prefix="wt-lock-", dir="/tmp") as temporary:
         directory = Path(temporary)
         try:
-            exercise(directory, binary)
+            exercise(directory, binary, target)
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            for name in ("xvfb", "bus", "niri", "locker", "requests"):
+            for name in ("xvfb", "bus", "niri", "umbriel", "hyprland", "locker", "requests"):
                 path = directory / f"{name}.log"
                 if path.exists():
                     print(f"{name} log:", path.read_text(errors="replace"), sep="\n", flush=True)
             raise
-    print("Waytumbler lock lifecycle passed in private Niri and PAM fixtures.")
+    print(f"Waytumbler lock lifecycle passed in private {target} and PAM fixtures.")
 
 
 if __name__ == "__main__":
