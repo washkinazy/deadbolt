@@ -1,23 +1,83 @@
 # Waytumbler
 
-Waytumbler is a Wayland screen locker for Fedora and Niri that follows your GTK 4
-theme.
+Waytumbler is a Wayland screen locker for Fedora that follows your GTK 4 theme.
 
 ## Lock the screen
 
-Run `waytumbler lock` from your Niri session or configure your idle manager to
-call it. Waytumbler covers every display, including displays connected while
-locked. Enter your Unix account password to unlock. Backspace removes the
-last character and Escape clears the password field.
+Run `waytumbler lock` from your Wayland session or configure your idle manager
+to call it. The compositor must provide the Wayland session-lock protocol.
+Waytumbler covers every display, including displays connected while locked.
+Enter your Unix account password to unlock. Backspace removes the character
+before the caret and Escape clears the password field.
 
-The command returns success after Niri confirms the lock. An idle manager such
-as Vigil can use that result before suspending the system. The lock screen
+The command returns success after the compositor confirms the lock. An idle
+manager such as Vigil can use that result before suspending. The lock screen
 stays up until PAM authenticates your password and validates your account.
 If startup or confirmation fails, Waytumbler exits with an error. In Vigil,
 use `vigilctl status` to see the last action and any warnings. Treat a failed
 confirmation as a reason to defer suspension.
 
+The lock lifecycle was tested on Niri 26.04, Umbriel 1.1.0, and Hyprland 0.57.2
+in isolated sessions with synthetic authentication.
+
 Report suspected security issues through [private reporting](SECURITY.md).
+
+## Configure a lock shortcut
+
+Point your compositor shortcut, desktop shell, and idle manager to the same
+locker. Launch `waytumbler lock` in the active graphical session so it can use
+that session's `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR`. Repeated requests on that
+display share the existing lock. The examples use `/usr/bin/waytumbler` from the
+Fedora package. For a local install, use the full path to `~/.local/bin/waytumbler`.
+
+**Niri**
+
+Add a shortcut to your `binds` block.
+
+```kdl
+binds {
+    Mod+Alt+L repeat=false { spawn "/usr/bin/waytumbler" "lock"; }
+}
+```
+
+**Umbriel 1.1**
+
+Add a shortcut to your `[keybinds]` table. If your desktop shell exposes a lock
+action, configure it to run the same command. [Umbriel keybinds][umbriel-keybinds]
+
+```toml
+[keybinds]
+"Mod+Alt+L" = { action = "spawn /usr/bin/waytumbler lock", repeat = false }
+```
+
+**Hyprland 0.57 (Lua)**
+
+Add the shortcut to your Lua config. If your idle manager also starts
+`hyprlock`, replace that command when switching lockers. [Hyprland binds][hyprland-binds]
+
+```lua
+hl.bind("SUPER + ALT + L", hl.dsp.exec_cmd("/usr/bin/waytumbler lock"))
+```
+
+[umbriel-keybinds]: https://github.com/noctalia-dev/umbriel/blob/v1.1.0/docs/user/keybinds.md
+[hyprland-binds]: https://wiki.hypr.land/0.57.0/configuring/core/binds/
+
+## Lock from a systemd user service
+
+If Vigil runs as a systemd user service, launch Waytumbler in its own scope.
+The lock command still waits for compositor confirmation, and the password
+prompt can stay up if Vigil stops or restarts. Add this command and locker
+selection to your existing Vigil `general` block.
+
+```kdl
+general {
+    command "waytumbler-lock" "systemd-run" "--user" "--scope" "--quiet" "--" "/usr/bin/waytumbler" "lock"
+    locker "waytumbler-lock"
+}
+```
+
+Vigil's user service must inherit `WAYLAND_DISPLAY` from the graphical session.
+The compositor shortcuts above can invoke Waytumbler directly.
 
 ## Appearance
 
@@ -91,6 +151,16 @@ The recipes reuse image layers, Cargo downloads, and compilation outputs under
 `target/podman/`. The compiled locker runs on the host. It uses the GTK 4,
 GTK4 Layer Shell, xkbcommon, and Linux-PAM runtime libraries and Fedora’s
 `/etc/pam.d/system-auth` stack. Waytumbler accepts one password per unlock attempt.
+
+The disposable lifecycle test uses a private PAM fixture. It defaults to Niri
+with Xvfb and `xdotool`. The Umbriel and Hyprland paths use `wtype` for fixture
+input. Both need a working Umbriel headless renderer, and the Hyprland test nests
+under Umbriel.
+
+```sh
+python3 scripts/test-lock-lifecycle.py --compositor umbriel
+python3 scripts/test-lock-lifecycle.py --compositor hyprland
+```
 
 ## Local installation
 
